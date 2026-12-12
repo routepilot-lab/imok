@@ -88,7 +88,6 @@ return baseclass.extend({
       backupTest = null,
       backupBusy = false,
       backupRequested = 0,
-      backupAutoEnable = null,
       backupSwitch = null;
     var backupInfo = E('p', { role: 'status' }, _('正在读取备用状态…')),
       backupResult = E('div'),
@@ -173,27 +172,19 @@ return baseclass.extend({
       },
       _('保存备用节点（不切换）')
     );
-    function startBackupProbe(autoEnable) {
+    function startBackupProbe() {
+      if (backupProbe.disabled) return;
       workerActionStage('use');
       startWorkerOperation('use', _('独立检测与测速'), 'backup', null, backupTest);
       backupBusy = true;
       backupRequested = Date.now();
-      if (autoEnable) {
-        backupAutoEnable = { node: backupNode.fingerprint, started: backupRequested, job: null };
-        backupProgress.textContent = _('正在检测备用线路，通过后继续启用…');
-      }
       updateBackup(backupNode, backupTest, getStatus());
       return command('backup-test')
         .then(function (raw) {
           var result = JSON.parse(raw);
-          if (autoEnable && backupAutoEnable) {
-            if (!result.job_id) throw Error(_('未收到本次检测编号，请重新检测。'));
-            backupAutoEnable.job = result.job_id;
-          }
           acceptWorkerOperation('use', result, true);
         })
         .catch(function (e) {
-          backupAutoEnable = null;
           failWorkerOperation('use', e.message);
           notify(e.message, true);
           backupRequested = 0;
@@ -208,7 +199,7 @@ return baseclass.extend({
       {
         class: 'btn',
         click: function () {
-          return startBackupProbe(false);
+          return startBackupProbe();
         }
       },
       _('独立检测与测速（约 1 MiB）')
@@ -247,9 +238,8 @@ return baseclass.extend({
       {
         class: 'btn cbi-button-action',
         click: function () {
-          return backupProof(backupTest, backupNode)
-            ? switchBackup('backup-enable')
-            : startBackupProbe(true);
+          if (!backupEnable.disabled && backupProof(backupTest, backupNode))
+            return switchBackup('backup-enable');
         }
       },
       _('手动启用备用')
@@ -259,7 +249,7 @@ return baseclass.extend({
       {
         class: 'btn',
         click: function () {
-          return switchBackup('backup-disable');
+          if (!backupDisable.disabled) return switchBackup('backup-disable');
         }
       },
       _('切回主线路')
@@ -325,6 +315,7 @@ return baseclass.extend({
       var active =
           st && st.backend === 'worker' && feedback.fresh(st, Date.now()) && st.state === 'running',
         chosen = uci.get('routepilot', 'main', 'backend') === 'worker';
+      if (workerActions.use && workerActions.use.pending) updateWorkerProgress();
       var proof = backupProof(test, node);
       var newJob = test && Number(test.started_at) * 1000 >= backupRequested - 1000,
         remoteTest =
@@ -402,29 +393,12 @@ return baseclass.extend({
         st &&
         feedback.fresh(st, Date.now()) &&
         (st.state === 'running' || (st.state === 'error' && st.fallback === 'direct'));
-      if (backupAutoEnable && !backupBusy) {
-        var intent = backupAutoEnable;
-        var finished =
-          test && test.job_id === intent.job && ['queued', 'running'].indexOf(test.state) < 0;
-        if (
-          !node ||
-          node.fingerprint !== intent.node ||
-          Date.now() - intent.started > 100000 ||
-          finished
-        ) {
-          backupAutoEnable = null;
-          if (finished && proof && canEnable && node.fingerprint === intent.node)
-            return switchBackup('backup-enable');
-          backupProgress.textContent = _('未启用备用，请查看检测结果并重试。');
-          failWorkerOperation('use', backupProgress.textContent);
-        }
-      }
       backupEnable.disabled = !!(
         backupBusy ||
         workerOperationBusy('use') ||
         backupSwitch ||
         busyTest ||
-        backupAutoEnable ||
+        !proof ||
         !canEnable
       );
       backupDisable.disabled = !!(backupBusy || backupSwitch || !chosen);
@@ -433,20 +407,20 @@ return baseclass.extend({
           ? _('等待当前备用操作完成。')
           : !node || !node.configured
             ? _('请先保存备用节点。')
-            : busyTest || backupAutoEnable
+            : busyTest
               ? _('请等待本次检测完成。')
               : chosen
                 ? _('切回主线路后可更改备用节点。')
                 : !canEnable
                   ? _('请先开启 imOK 并确认当前线路状态。')
                   : !proof
-                    ? _('启用时先重新检测。')
+                    ? _('先独立检测备用，检测通过后可手动启用。')
                     : _('备用启用后可切回主线路。');
       workerFlow.tested = !!proof;
       workerFlow.testing = !!busyTest;
       backupProbe.setAttribute('class', !proof ? 'btn cbi-button-action' : 'btn');
       backupEnable.setAttribute('class', 'btn cbi-button-action');
-      backupEnable.setAttribute('title', proof ? '' : _('先重新检测，通过后继续启用'));
+      backupEnable.setAttribute('title', proof ? '' : _('请先独立检测备用，再手动启用'));
       backupResult.replaceChildren();
       if (busyTest) {
         backupResult.appendChild(E('p', {}, _('正在独立检测，最长约 90 秒；主线路未切换…')));
@@ -1830,7 +1804,12 @@ return baseclass.extend({
       op.submitting = false;
       op.finished = Date.now();
       if (async && result && result.state === 'submitted') {
-        op.pending = { started: op.started, baseline: op.baseline, action: op.action };
+        op.pending = {
+          started: op.started,
+          baseline: op.baseline,
+          action: op.action,
+          jobID: op.kind === 'backup' ? result.job_id : null
+        };
       } else if (async && result && result.state === 'running') {
         op.result = {
           state: 'waiting',

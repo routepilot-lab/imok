@@ -50,26 +50,54 @@ return baseclass.extend({
     var overviewMeta = E('p', { class: 'rp-help' }),
       overviewLine = E('p', { class: 'rp-overview-line', role: 'status', 'aria-live': 'polite' });
     var overviewFacts = {};
+    var coloCities = {
+      HKG: _('香港'),
+      ICN: _('首尔'),
+      KIX: _('大阪'),
+      LAX: _('洛杉矶'),
+      NRT: _('东京'),
+      SEA: _('西雅图'),
+      SFO: _('旧金山'),
+      SIN: _('新加坡'),
+      SJC: _('圣何塞'),
+      TPE: _('台北')
+    };
     var overviewFactsNode = E(
       'dl',
       { class: 'imok-overview-facts' },
       [
-        ['enabled', _('独立开关')],
-        ['applied', _('配置应用')],
         ['tunnel', _('隧道状态')],
         ['website', _('网站检测')],
-        ['protocol', _('连接协议')],
         ['exit', _('当前出口')],
+        ['protocol', _('连接协议')],
         ['scope', _('接管范围')],
-        ['guard', _('设备断网保护')]
+        ['guard', _('设备断网保护')],
+        ['enabled', _('独立开关')],
+        ['applied', _('配置应用')],
+        ['colo', _('Cloudflare 接入数据中心（Colo）')],
+        ['ipv6', _('已应用 IPv6 策略')],
+        ['terminal', _('终端联网')]
       ].map(function (item) {
         var value = (overviewFacts[item[0]] = E('dd', {}, '—'));
         if (item[0] === 'tunnel') value.replaceChildren(overviewBadge);
-        return E('div', {}, [E('dt', {}, item[1]), value]);
+        return E('div', { 'data-fact': item[0] }, [E('dt', {}, item[1]), value]);
       })
     );
     var overviewSummary = E('p', { class: 'rp-help', role: 'status' });
-    var overviewAction = E('a', { class: 'btn' }, _('查看详情'));
+    var overviewAction = E(
+      'a',
+      {
+        class: 'btn',
+        click: function (event) {
+          var hash = event.currentTarget.hash;
+          if (['#imok-runtime-diagnostics', '#imok-network-diagnostics'].includes(hash)) {
+            var target = event.currentTarget.ownerDocument.getElementById(hash.slice(1));
+            if (target) target.open = true;
+          }
+        }
+      },
+      _('查看详情')
+    );
     var overviewHero = E('section', { class: 'cbi-section rp-overview-hero' }, [
       E('div', { class: 'rp-hero-heading' }, [
         E('div', { class: 'imok-connection-heading' }, [E('h3', {}, _('连接状态')), overviewState]),
@@ -78,8 +106,9 @@ return baseclass.extend({
       E('div', { class: 'rp-actions' }, [overviewSummary, overviewAction]),
       overviewFactsNode,
       setupGuide,
-      overviewLine,
-      E('details', { class: 'rp-stat-details' }, [E('summary', {}, _('连接详情')), overviewMeta]),
+      E('details', { class: 'rp-stat-details' }, [
+        E('summary', {}, _('连接详情')), overviewLine, overviewMeta
+      ]),
       switchFeedback
     ]);
     var trafficRange = 'today',
@@ -407,7 +436,11 @@ return baseclass.extend({
         catalog = getCatalog(),
         fresh = feedback.fresh(v, now),
         starting =
-          enabled() && config.nonce && v?.state === 'disabled' && v.applied_nonce !== config.nonce,
+          fresh &&
+          enabled() &&
+          config.nonce &&
+          v?.state === 'disabled' &&
+          v.applied_nonce !== config.nonce,
         running = fresh && v.state === 'running',
         activeScope = running && enabled() && ['lan', 'devices'].includes(v.scope),
         scope = activeScope ? v.scope : config.scope,
@@ -472,8 +505,14 @@ return baseclass.extend({
         (running && v.device_wait_message ? ' · ' + v.device_wait_message : '');
       var recent = catalog.available && now - catalog.read_at <= 60000,
         count = catalog.available ? catalog.networks.length : null;
-      overviewFacts.enabled.textContent = enabled() ? _('已启用') : _('已关闭');
+      overviewFacts.enabled.textContent = enabled() ? _('已保存开启请求') : _('已保存关闭请求');
       overviewFacts.protocol.textContent = fresh && v && v.protocol ? v.protocol : _('未确认');
+      var colo = running && v.backend === 'masque' && v.tunnel_status !== 'unknown' && v.warp_colo;
+      overviewFacts.colo.textContent = typeof colo === 'string' && /^[A-Z]{3}$/.test(colo)
+        ? [colo, coloCities[colo]].filter(Boolean).join(' · ')
+        : running && v.backend === 'masque'
+          ? _('未确认')
+          : '—';
       overviewFacts.exit.textContent = activeExit;
       overviewFacts.scope.textContent = scopeText;
       overviewFacts.applied.textContent =
@@ -490,6 +529,9 @@ return baseclass.extend({
         site,
         now
       );
+      var proxyVerification = feedback.wizardProxyVerification(t, v, config, now);
+      var websiteIssue = summary.reason === 'website' || summary.reason === 'restricted';
+      var directIssue = websiteIssue && proxyVerification === 'success';
       var titles = {
         normal: _('正常'),
         partial: _('部分可用'),
@@ -498,11 +540,17 @@ return baseclass.extend({
         off: _('已关闭')
       };
       var reasons = {
+        preparing: _('登录环境运行，分流已关闭'),
         disabled: _('分流开关已关闭'),
         starting: _('正在启动隧道'),
+        stopping: _('关闭已提交，等待后台确认撤回接管'),
+        stop_failed: _('关闭未完成，请查看运行诊断'),
+        ipv6: _('IPv6 代理未就绪，IPv6 保持保护性阻断'),
+        ipv6_unknown: _('IPv6 保护状态未确认'),
         stale: _('运行状态尚未确认'),
         tunnel: _('线路等待恢复'),
         devices: _('等待核对设备地址'),
+        pending_devices: _('部分设备待核对地址'),
         guard: _('受保护设备等待放行'),
         apply: _('新设置等待应用'),
         unknown_tunnel: _('客户端状态待确认'),
@@ -512,10 +560,13 @@ return baseclass.extend({
         verified: _('路由器网站检测已通过'),
         not_tested: _('等待后台联网检测')
       };
-      overviewState.textContent = titles[summary.state];
+      overviewState.textContent = directIssue ? _('直连检测异常') : titles[summary.state];
       overviewState.setAttribute('data-state', summary.state);
-      overviewSummary.textContent = reasons[summary.reason];
-      if (summary.reason === 'website' || summary.reason === 'restricted') {
+      var directIssueMessage = _('代理检测通过，直连检测有异常');
+      overviewSummary.textContent = directIssue ? directIssueMessage : reasons[summary.reason];
+      if (summary.reason === 'ipv6' && site === 'success')
+        overviewSummary.textContent = _('IPv4 网站检测通过') + ' · ' + reasons.ipv6;
+      if (websiteIssue) {
         var labels = {
           google: _('Google（代理）'),
           youtube: _('YouTube（代理）'),
@@ -525,6 +576,7 @@ return baseclass.extend({
         };
         var affected = t.results
           .filter(function (item) {
+            if (directIssue) return item.state === 'failed' || item.state === 'restricted';
             return item.state === (summary.reason === 'website' ? 'failed' : 'restricted');
           })
           .map(function (item) {
@@ -536,10 +588,16 @@ return baseclass.extend({
       overviewAction.hidden = summary.reason === 'disabled' && preparingToLogin();
       overviewAction.textContent =
         {
+          preparing: _('查看账户与协议'),
           disabled: _('前往启用'),
-          stale: _('检查 DNS'),
-          tunnel: _('检查 DNS'),
+          stale: _('查看运行诊断'),
+          tunnel: _('查看运行诊断'),
+          stopping: _('查看运行诊断'),
+          stop_failed: _('查看运行诊断'),
+          ipv6: _('核对 IPv6 策略'),
+          ipv6_unknown: _('核对 IPv6 策略'),
           devices: _('核对设备'),
+          pending_devices: _('核对设备'),
           guard: _('查看设备'),
           apply: _('查看分流'),
           unknown_tunnel: _('检查 WARP')
@@ -547,26 +605,62 @@ return baseclass.extend({
       var guardLabel = {
         off: _('未启用'),
         blocking: _('受保护设备正在等待放行'),
-        ready: _('已核验设备按策略联网'),
+        ready: _('已核对保护放行条件'),
         no_targets: _('未选择受保护设备'),
         unverified: _('保护未确认，请查看连接状态')
       };
       overviewFacts.guard.textContent =
         fresh && guardLabel[v.egress_guard] ? guardLabel[v.egress_guard] : _('状态待确认');
+      var modes =
+        running && Array.isArray(v.devices)
+          ? Array.from(
+              new Set(
+                v.devices.map(function (d) {
+                  return d.ipv6_mode;
+                })
+              )
+            )
+          : [];
+      var modeLabels = {
+        block: _('按策略阻断'),
+        direct: _('按策略直连'),
+        proxy: _('按策略代理'),
+        unmanaged: _('随设备直连')
+      };
+      overviewFacts.ipv6.textContent = !running
+        ? _('当前未确认')
+        : v.ipv6_guard === 'unverified'
+          ? reasons.ipv6_unknown
+          : v.ipv6_proxy_warning || v.ipv6_guard === 'blocking'
+            ? reasons.ipv6
+            : modes.length &&
+                modes.every(function (mode) {
+                  return modeLabels[mode];
+                })
+              ? modes
+                  .map(function (mode) {
+                    return modeLabels[mode];
+                  })
+                  .join(' / ')
+              : _('当前未确认');
+      overviewFacts.terminal.textContent = _('需从受管设备验证');
+      if (summary.reason === 'stopping' || summary.reason === 'stop_failed') {
+        overviewBadge.setAttribute('data-tone', 'warn');
+        overviewBadge.textContent =
+          summary.reason === 'stopping' ? _('关闭待确认') : _('关闭未完成');
+      }
       nodeCount.textContent =
         count == null ? _('目录待确认') : _('共 ') + String(count) + _(' 个可选网络');
-      var verified =
-          v && v.backend === 'worker'
-            ? 'pending'
-            : feedback.wizardProxyVerification(t, v, config, now),
+      var verified = v && v.backend === 'worker' ? 'pending' : proxyVerification,
         proof = verified === 'success',
         proofText = proof
           ? _('1 个最近检测通过')
           : verified === 'error'
             ? _('当前出口检测失败')
             : _('当前出口尚无有效检测');
-      overviewFacts.website.textContent =
-        site === 'success'
+      overviewFacts.website.textContent = directIssue
+        ? directIssueMessage
+        : site === 'success'
           ? _('近期所测网站通过')
           : site === 'error'
             ? _('所测网站存在失败')

@@ -170,6 +170,57 @@ class AssetsTests(unittest.TestCase):
                         )
                         self.assertEqual(result.returncode, int(bool(failure)), result.stderr)
 
+    def test_ipk_and_sdk_prerm_abort_with_recovery_guidance(self):
+        with tempfile.TemporaryDirectory() as folder:
+            sandbox = Path(folder)
+            with tarfile.open(builder.build(sandbox), "r:gz") as outer:
+                raw = outer.extractfile("./control.tar.gz").read()
+            with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as control:
+                ipk = control.extractfile("./prerm").read().decode()
+            sdk = (
+                (ROOT / "Makefile")
+                .read_text()
+                .split("define Package/luci-app-routepilot/prerm\n", 1)[1]
+                .split("\nendef", 1)[0]
+                .replace("$$", "$")
+            )
+            fakes = sandbox / "bin"
+            fakes.mkdir()
+            hook = '#!/bin/sh\n[ "{}:$1" != "$IMOK_TEST_FAIL_HOOK" ]\n'
+            for name in ("routepilot", "routepilot-egress-guard", "libexec-routepilot"):
+                fake = fakes / name
+                fake.write_text(hook.format(name))
+                fake.chmod(0o700)
+            python = fakes / "python3"
+            python.write_text('#!/bin/sh\n[ "egress:$3" != "$IMOK_TEST_FAIL_HOOK" ]\n')
+            python.chmod(0o700)
+            force = "opkg remove --force-remove luci-app-routepilot"
+            cases = (
+                ("remove", "", 0, False),
+                ("upgrade", "", 0, False),
+                ("remove", "libexec-routepilot:cleanup", 1, True),
+                ("upgrade", "libexec-routepilot:cleanup", 1, False),
+                ("remove", "egress:remove", 1, True),
+                ("remove", "routepilot-egress-guard:disable", 1, True),
+            )
+            for name, hook_script in (("ipk", ipk), ("sdk", sdk)):
+                script = (
+                    hook_script.replace("/usr/libexec/routepilot", str(fakes / "libexec-routepilot"))
+                    .replace("/etc/init.d/", str(fakes) + "/")
+                    .replace("/usr/bin/python3", str(python))
+                )
+                for action, failure, code, hint in cases:
+                    with self.subTest(builder=name, action=action, failure=failure):
+                        result = subprocess.run(
+                            ["sh", "-c", script, "prerm", action],
+                            env={"IMOK_TEST_FAIL_HOOK": failure},
+                            capture_output=True,
+                            text=True,
+                        )
+                        self.assertEqual(result.returncode, code, result.stderr)
+                        self.assertEqual(force in result.stderr, hint, result.stderr)
+                        if code:
+                            self.assertIn("已中止", result.stderr)
     def test_sdk_and_custom_builder_install_the_same_executables(self):
         import re
 

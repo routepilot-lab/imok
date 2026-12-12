@@ -16,15 +16,23 @@ def classification_fingerprints(compiled):
         for device in compiled["devices"]
         if "dns_port" in device
     }
+    dns_spec = compiled["dns"]
+    domain_rules = dns_spec.get("domain_rules", {})
     fingerprints = {}
-    for policy in compiled["dns"].get("policies", ()):
+    for policy in dns_spec.get("policies", ()):
         identity = devices[policy["port"]]
         for set_key, domains_key in (
             ("direct_set", "custom_direct_domains"),
             ("proxy_set", "custom_proxy_domains"),
             ("mode_set", "mode_domains"),
         ):
-            domains = tuple(sorted({domain.lower() for domain in policy.get(domains_key, ())}))
+            if domains_key in policy:
+                source = policy[domains_key]
+            elif domains_key == "mode_domains":
+                source = domain_rules.get(policy["mode"], ())
+            else:
+                source = dns_spec.get(domains_key, ())
+            domains = tuple(sorted({domain.lower() for domain in source}))
             mode = policy["mode"] if set_key == "mode_set" else None
             fingerprints[policy[set_key]] = (identity, mode, domains)
     return fingerprints

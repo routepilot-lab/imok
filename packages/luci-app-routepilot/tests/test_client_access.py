@@ -344,6 +344,12 @@ class ClientAccessTest(unittest.TestCase):
         self.assertIn("Address = 100.96.0.55/32, 2606:4700:cf1:1000::55/128", config["uri"])
         self.assertIn("AllowedIPs = ::/0", config["uri"])
         self.assertIn("Endpoint = 162.159.193.7:2408", config["uri"])
+        trial = access.export(dict(id=client["id"], confirm=True, trial_port=4500))
+        self.assertEqual(trial["uri"], config["uri"].replace(":2408", ":4500"))
+        self.assertTrue(trial["filename"].endswith("-udp-4500.conf"))
+        with self.assertRaises(provider.ClientError):
+            access.export(dict(id=client["id"], confirm=True, trial_port=443))
+        self.assertEqual(access.export(dict(id=client["id"], confirm=True))["uri"], config["uri"])
         self.assertTrue(config["uri"].endswith("Reserved = 1,2,3"))
         with self.assertRaisesRegex(provider.ClientError, "配置文件"):
             access.start("publish_subscription", dict(id=client["id"], confirm=True))
@@ -988,6 +994,21 @@ a.job(sys.argv[4],sys.argv[5])
         self.assertEqual(params["ip"], ["100.96.0.88"])
         self.assertNotIn("vnet", params)
         self.assertFalse(result["exit_verified"])
+
+    def test_masque_trial_preserves_saved_export_and_requires_confirmation(self):
+        self.complete_register()
+        baseline = access.export(dict(id=self.ident, confirm=True))
+        settings = self.row()["settings"]
+        for port in (500, 4500, 8443):
+            result = access.export(dict(id=self.ident, confirm=True, trial_port=port))
+            self.assertEqual(result["uri"], baseline["uri"].replace(":443?", f":{port}?") + f"-udp-{port}")
+            self.assertEqual(self.row()["settings"], settings)
+        for port in (2408, 10, None, True, "4500/"):
+            with self.assertRaises(provider.ClientError):
+                access.export(dict(id=self.ident, confirm=True, trial_port=port))
+        with self.assertRaises(provider.ClientError):
+            access.export(dict(id=self.ident, confirm=False, trial_port=500))
+        self.assertEqual(access.export(dict(id=self.ident, confirm=True)), baseline)
 
     def test_settings_are_local_only_and_do_not_change_existing_identity(self):
         self.complete_register()

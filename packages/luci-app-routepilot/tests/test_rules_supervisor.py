@@ -226,6 +226,11 @@ class SupervisorRulesTests(unittest.TestCase):
                 m.STOP = True
 
         with contextlib.ExitStack() as stack:
+            # Unless the test models a worker explicitly, keep downloads in the fake service.
+            if not isinstance(m.subprocess.Popen, Mock):
+                job = Mock()
+                job.poll.return_value = None
+                stack.enter_context(patch.object(m.subprocess, "Popen", return_value=job))
             for obj, key, value in [
                 (m, "RUN", self.run),
                 (routing_service, "RUN", self.run),
@@ -455,6 +460,55 @@ class SupervisorRulesTests(unittest.TestCase):
         self.assertEqual(self.events[0]["fallback"], "direct")
         self.assertTrue(self.events[0]["recovering"])
 
+    def test_startup_timeout_waits_for_existing_client_before_reapplying(self):
+        self.svc.apply.side_effect = [
+            m.TunnelPending(routing_service.TunnelStatus.CONNECTING),
+            None,
+        ]
+        self.svc.suspend_capture = Mock(return_value=True)
+        def recover():
+            self.svc.recovery_started = None
+            self.svc.compiled = dict(self.compiled)
+        self.svc.tunnel_ready = Mock(side_effect=recover)
+        self.run_loop(2)
+        self.svc.tunnel_ready.assert_called_once()
+        self.assertEqual(self.svc.stop.call_count, 2)  # startup and shutdown only
+        self.assertEqual(self.events[0]["initial_status"], "connecting")
+        self.assertEqual(self.events[1]["state"], "running")
+
+    def test_memory_pressure_defers_background_work_and_resumes_after_recovery(self):
+        sample = {"available_kib": 42 * 1024, "anon_kib": 500 * 1024}
+        with patch.object(m, "WarpMemory") as memory, patch.object(m, "AutomaticCheck") as checks:
+            memory.return_value.should_recover.return_value = False
+            memory.return_value.sample.side_effect = [sample, dict(sample, available_kib=100 * 1024)]
+            self.run_loop(2)
+            checks.return_value.tick.assert_called_once()
+            self.assertTrue(all(row["state"] == "running" for row in self.events[:2]))
+
+    def test_opted_in_memory_recovery_rebuilds_through_existing_protected_cleanup(self):
+        self.cfg["main"]["warp_memory_recovery"] = "1"
+        sample = {"available_kib": 43 * 1024, "anon_kib": 504 * 1024}
+        with patch.object(m, "WarpMemory") as monitor:
+            monitor.return_value.sample.return_value = sample
+            monitor.return_value.should_recover.side_effect = [True, False]
+            self.run_loop(2)
+            self.assertTrue(monitor.return_value.should_recover.call_args_list[0].args[0])
+            self.assertEqual(self.events[0]["cause"], "memory_recovery")
+            self.assertEqual(self.events[0]["warp_memory"], sample)
+            self.assertEqual(self.events[1]["state"], "running")
+            self.assertIn(unittest.mock.call(restore=False), self.svc.stop.call_args_list)
+
+    def test_pressure_defers_auto_update_but_preserves_manual_request(self):
+        schedule = Mock(data={})
+        schedule.due.return_value = True
+        with patch.object(m.subprocess, "Popen") as spawn:
+            m.schedule_update(self.cfg, self.svc, schedule, "", "", None, low_memory=True)
+            spawn.assert_not_called()
+            self.cfg["main"]["update_nonce"] = "manual"
+            m.schedule_update(self.cfg, self.svc, schedule, "", "", None, low_memory=True)
+            spawn.assert_called_once()
+            schedule.start.assert_called_once_with(self.cfg["main"], "manual")
+
     def test_killed_warp_child_reapplies_same_saved_line(self):
         plane = m.Plane()
         self.svc.plane = plane
@@ -497,6 +551,157 @@ class SupervisorRulesTests(unittest.TestCase):
         self.assertEqual(plane.protocol_preference, "MASQUE")
         applications = [call.args[1] for call in self.svc.apply.call_args_list]
         self.assertEqual([(c["exit"], c["vnet"]) for c in applications], [("usa", "fixture")] * 2)
+
+    def stuck_health(self, failures, error=UnknownTunnelStatus):
+        calls = [0]
+
+        def health():
+            calls[0] += 1
+            if calls[0] <= failures:
+                raise error() if error is UnknownTunnelStatus else error
+            return None
+
+        return health
+
+    def test_persistent_unknown_status_rebuilds_client_after_stall_limit(self):
+        import recovery_watch as rw
+
+        clock = [1000.0]
+        self.svc.suspend_capture = Mock(return_value=True)
+        self.svc.health.side_effect = self.stuck_health(4)
+
+        def advance(_tick):
+            clock[0] += 60
+
+        with patch.object(rw, "monotonic", side_effect=lambda: clock[0]):
+            self.run_loop(6, advance)
+        causes = [event.get("cause") for event in self.events]
+        self.assertEqual(causes.count("recovery_expired"), 1, self.events)
+        rebuild = causes.index("recovery_expired")
+        self.assertTrue(all(c == "status_unknown" for c in causes[:rebuild]), causes)
+        self.assertEqual(self.events[rebuild + 1]["state"], "running")
+        # startup, the stall rebuild, and shutdown
+        self.assertEqual(self.svc.stop.call_count, 3)
+
+    def test_alternating_pending_and_unknown_share_one_stall_deadline(self):
+        import recovery_watch as rw
+
+        clock = [1000.0]
+        self.svc.suspend_capture = Mock(return_value=True)
+        self.svc.tunnel_ready = Mock(side_effect=UnknownTunnelStatus())
+        sequence = iter(
+            [
+                m.TunnelPending(routing_service.TunnelStatus.CONNECTING),
+                UnknownTunnelStatus(),
+                m.TunnelPending(routing_service.TunnelStatus.CONNECTING),
+                UnknownTunnelStatus(),
+            ]
+        )
+
+        def health():
+            failure = next(sequence, None)
+            if failure is not None:
+                self.svc.recovery_started = None  # the real service resets it on unknown
+                raise failure
+
+        self.svc.health.side_effect = health
+
+        def advance(_tick):
+            clock[0] += 60
+
+        with patch.object(rw, "monotonic", side_effect=lambda: clock[0]):
+            self.run_loop(6, advance)
+        causes = [event.get("cause") for event in self.events]
+        self.assertIn("recovery_expired", causes, self.events)
+
+    def run_queued_pressure(self, action):
+        from warp_memory import WarpMemory
+
+        self.cfg["main"]["warp_memory_recovery"] = "1"
+        self.svc.health.side_effect = [UnknownTunnelStatus() for _ in range(3)] + [None] * 5
+        self.svc.suspend_capture = Mock(return_value=True)
+        proc = self.root / "proc"
+        (proc / "22").mkdir(parents=True)
+        (proc / "22/status").write_text("RssAnon: 340000 kB\nVmRSS: 360000 kB\n")
+        (proc / "meminfo").write_text("MemAvailable: 200000 kB\n")
+        self.svc.plane.client_process = Mock(pid=22, **{"poll.return_value": None})
+        monitor = WarpMemory(self.run, proc)
+        clock = [0]
+
+        def tick(i):
+            clock[0] = 15 * i
+            if i == 3:
+                self.assertFalse(monitor.cooldown_file.exists())
+                self.cfg["main"]["apply_nonce"] = action
+                if action == "move":
+                    self.cfg["main"]["exit"] = "other"
+                elif action == "disable":
+                    self.cfg["main"]["warp_memory_recovery"] = "0"
+                elif action == "replace":
+                    self.svc.plane.client_process = Mock(pid=23, **{"poll.return_value": None})
+
+        with (
+            patch.object(m, "WarpMemory", return_value=monitor),
+            patch.object(m, "AutomaticCheck"),
+            patch.object(m.subprocess, "Popen"),
+            patch.object(m.time, "monotonic", side_effect=lambda: clock[0]),
+        ):
+            self.run_loop(6, tick)
+        rebuilds = [i for i, e in enumerate(self.events) if e.get("cause") == "memory_recovery"]
+        self.assertEqual(monitor.cooldown_file.exists(), bool(rebuilds))
+        return rebuilds
+
+    def test_queued_recovery_respects_late_opt_out(self):
+        self.assertEqual(self.run_queued_pressure("disable"), [])
+
+    def test_queued_recovery_ignores_replaced_child(self):
+        self.assertEqual(self.run_queued_pressure("replace"), [])
+
+    def test_target_change_does_not_consume_unused_memory_cooldown(self):
+        self.assertEqual(self.run_queued_pressure("move"), [3])
+
+    def test_queued_recovery_charges_only_when_executed(self):
+        self.assertEqual(self.run_queued_pressure("keep"), [3])
+
+    def test_memory_pressure_rebuilds_client_while_line_is_withdrawn(self):
+        sample = {"available_kib": 200 * 1024, "anon_kib": 400 * 1024}
+        self.svc.suspend_capture = Mock(return_value=True)
+        self.svc.health.side_effect = self.stuck_health(2)
+        with patch.object(m, "WarpMemory") as monitor:
+            monitor.return_value.sample.return_value = sample
+            monitor.return_value.should_recover.side_effect = [True] + [False] * 8
+            self.run_loop(4)
+        causes = [event.get("cause") for event in self.events]
+        # The rebuild must happen while still withdrawn, not after a later healthy run.
+        self.assertEqual(causes[:2], ["status_unknown", "memory_recovery"], self.events)
+        self.assertIn("running", [event["state"] for event in self.events])
+
+    def test_memory_recovery_opt_out_is_respected_while_withdrawn(self):
+        self.cfg["main"]["warp_memory_recovery"] = "0"
+        self.svc.suspend_capture = Mock(return_value=True)
+        self.svc.health.side_effect = self.stuck_health(1)
+        with patch.object(m, "WarpMemory") as monitor:
+            monitor.return_value.sample.return_value = None
+            monitor.return_value.should_recover.return_value = False
+            self.run_loop(2)
+            self.assertFalse(monitor.return_value.should_recover.call_args_list[0].args[0])
+        self.assertNotIn("memory_recovery", [event.get("cause") for event in self.events])
+
+    def test_daily_rebuild_restarts_long_running_client_through_protected_cleanup(self):
+        with patch.object(m, "DailyRebuild") as daily:
+            daily.return_value.due.side_effect = [True, False, False]
+            self.run_loop(3)
+            self.assertTrue(daily.return_value.due.call_args_list[0].args[0])
+        self.assertEqual(self.events[0]["cause"], "scheduled_rebuild")
+        self.assertEqual(self.events[1]["state"], "running")
+        self.assertIn(unittest.mock.call(restore=False), self.svc.stop.call_args_list)
+
+    def test_daily_rebuild_can_be_disabled(self):
+        self.cfg["main"]["warp_daily_rebuild"] = "0"
+        with patch.object(m, "DailyRebuild") as daily:
+            daily.return_value.due.return_value = False
+            self.run_loop(2)
+            self.assertFalse(daily.return_value.due.call_args_list[0].args[0])
 
     def test_unknown_status_withdraws_then_restores_capture_without_rebuilding_plane(self):
         self.svc.unknown_since = time.monotonic() - 301
@@ -715,6 +920,213 @@ class SupervisorRulesTests(unittest.TestCase):
         self.assertEqual(disabled["egress_guard"], "off")
         self.assertEqual(disabled["applied_nonce"], "off")
         self.assertEqual(self.cfg["policies"][0]["egress_guard"], "1")
+
+    def test_over_capacity_after_wait_never_restores_removed_device(self):
+        self.check_waiting_fallback("devices")
+
+    def test_over_capacity_after_wait_never_restores_whole_lan(self):
+        self.check_waiting_fallback("lan")
+
+    def check_waiting_fallback(self, scope):
+        def device(n):
+            return dict(id=f"p{n}", enabled="1", mode="global", mac=f"02:00:00:00:00:{n:02x}",
+                        ip=f"10.1.0.{10 + n}")
+
+        self.cfg["main"].update(exit="11111111-1111-4111-8111-111111111111", apply_nonce="A")
+        self.cfg["main"].update(scope=scope, lan_interface="br-lan", lan_mode="global")
+        self.cfg["policies"] = [device(1)] if scope == "devices" else []
+        leases = self.root / "leases"
+        old = "0 02:00:00:00:00:01 10.1.0.11 old *\n"
+        leases.write_text(old)
+
+        def withdraw():
+            self.svc.compiled = None
+            return True
+
+        def change(tick):
+            if tick == 1:
+                self.cfg["main"].update(apply_nonce="B", scope="devices")
+                self.cfg["policies"] = [device(2)]
+            if tick == 2:
+                self.cfg["main"]["apply_nonce"] = "C"
+                self.cfg["policies"] = [device(n) for n in range(2, 11)]
+            if tick == 3:
+                leases.write_text(old + "0 02:00:00:00:00:02 10.1.0.12 new *\n")
+
+        self.svc.withdraw = Mock(side_effect=withdraw)
+        (self.run / "active-owner").touch()
+        with (
+            patch.object(routing_service, "DHCP_LEASES", leases),
+            patch.object(routing_service, "uci_value", return_value=""),
+            patch.object(routing_service, "command", side_effect=AssertionError("unexpected command")),
+            patch.object(m, "AutomaticCheck"),
+            patch.object(m.subprocess, "Popen"),
+        ):
+            self.run_loop(4, change, preflight=m.preflight, compiler=m.compile_config,
+                          lans=[dict(name="br-lan", up=True, network="10.1.0.0/24")])
+        self.assertEqual([e.get("applied_nonce") for e in self.events[:-1]], ["A", "B", "B", "B"])
+        self.assertEqual(self.events[2]["state"], "waiting_devices")
+        self.assertEqual(self.events[2]["rejected_nonce"], "C")
+        self.assertEqual(self.events[3]["rejected_nonce"], "C")
+        calls = self.svc.apply.call_args_list
+        self.assertEqual([call.args[1]["scope"] for call in calls], [scope, "devices"])
+        self.assertEqual([d["id"] for d in calls[-1].args[1]["devices"]], ["p2"])
+
+    def test_over_capacity_keeps_last_healthy_config_until_corrected_or_disabled(self):
+        import masque_config
+
+        self.cfg["main"].update(exit="11111111-1111-4111-8111-111111111111")
+        self.cfg["policies"] = [
+            dict(id=f"p{i}", enabled="1", mode="global", ip=f"10.1.0.{10+i}",
+                 mac=f"02:00:00:00:00:0{i}")
+            for i in range(1, 9)
+        ]
+
+        def change(tick):
+            if tick == 1:
+                self.cfg["main"]["apply_nonce"] = "too-many"
+                self.cfg["policies"].append(dict(
+                    id="p9", enabled="1", mode="global", ip="10.1.0.19", mac="02:00:00:00:00:09"
+                ))
+            elif tick == 3:
+                self.cfg["main"]["apply_nonce"] = "fixed"
+                self.cfg["policies"][0]["enabled"] = "0"
+            elif tick == 4:
+                self.cfg["main"]["enabled"] = "0"
+                self.cfg["policies"][0]["enabled"] = "1"
+
+        schedule = rs.Schedule(self.rules, self.run)
+        schedule.start(self.cfg["main"], "ok")
+        schedule.finish(self.cfg["main"], True)
+        self.run_loop(5, change, lans=[dict(name="br-lan", up=True, network="10.1.0.0/24")],
+                      compiler=masque_config.compile_config)
+        self.assertEqual([e["state"] for e in self.events], ["running"] * 4 + ["disabled", "stopped"])
+        for event in self.events[1:3]:
+            self.assertEqual(event["rejected_nonce"], "too-many")
+            self.assertEqual(event["applied_nonce"], "n")
+            self.assertEqual(event["generation"], self.events[0]["generation"])
+        self.assertEqual(self.events[3]["applied_nonce"], "fixed")
+        self.assertEqual(self.svc.apply.call_count, 2)
+        self.assertEqual(self.svc.health.call_count, 4)
+        self.assertEqual(self.svc.stop.call_count, 3)  # startup, explicit disable and shutdown
+
+    def test_finished_update_is_collected_once_while_status_unknown(self):
+        import recovery_watch as rw
+
+        clock = [0]
+        job = Mock(returncode=0)
+        job.poll.return_value = 0
+        self.svc.suspend_capture = Mock(return_value=True)
+        self.svc.health.side_effect = [None] + [UnknownTunnelStatus()] * 8
+
+        def advance(tick):
+            clock[0] = 60 * tick
+
+        with patch.object(rw, "monotonic", side_effect=lambda: clock[0]), patch.object(
+            m.subprocess, "Popen", return_value=job
+        ) as spawn, patch.object(m, "AutomaticCheck"):
+            self.run_loop(7, advance)
+        job.poll.assert_called_once()
+        spawn.assert_called_once()
+        self.assertEqual(self.events[5]["cause"], "recovery_expired")
+        self.assertFalse(rs.Schedule(self.rules, self.run).data["running"])
+
+    def test_blocked_or_failed_worker_settles_during_outage(self):
+        for state in ("failed", "blocked"):
+            with self.subTest(state=state):
+                self.cfg["main"]["update_nonce"] = state
+                self.svc.suspend_capture = Mock(return_value=True)
+                self.svc.health.side_effect = [None, UnknownTunnelStatus()]
+                job = Mock(returncode=1)
+                job.poll.return_value = 1
+                def finish(tick):
+                    if tick == 1:
+                        (self.run / "update.json").write_text(
+                            json.dumps(dict(request_id=state, state=state))
+                        )
+                with patch.object(m.subprocess, "Popen", return_value=job), patch.object(
+                    m, "AutomaticCheck"
+                ):
+                    self.run_loop(2, finish)
+                plan = rs.Schedule(self.rules, self.run).plan(self.cfg["main"])
+                self.assertEqual(plan["state"], "retry" if state == "failed" else "awaiting_confirmation")
+                job.poll.assert_called_once()
+
+    def test_pending_uses_shared_deadline_even_with_running_download(self):
+        import recovery_watch as rw
+
+        clock = [0]
+        job = Mock()
+        job.poll.return_value = None
+        self.svc.suspend_capture = Mock(return_value=True)
+        real = routing_service.Service()
+        self.svc.health.side_effect = [None] + [m.TunnelPending(routing_service.TunnelStatus.CONNECTING)] * 8
+        self.svc.tunnel_ready = real.tunnel_ready
+
+        def advance(tick):
+            clock[0] = 60 * tick
+            if tick == 1:
+                real.recovery_started = clock[0]
+            if tick == 2:
+                self.cfg["main"]["apply_nonce"] = "display-only"
+
+        def withdraw():
+            self.svc.compiled = None
+            return True
+
+        self.svc.suspend_capture.side_effect = withdraw
+        with (
+            patch.object(rw, "monotonic", side_effect=lambda: clock[0]),
+            patch.object(routing_service.time, "monotonic", side_effect=lambda: clock[0]),
+            patch.object(routing_service, "read_status", return_value=routing_service.TunnelStatus.CONNECTING),
+            patch.object(m.subprocess, "Popen", return_value=job),
+            patch.object(m, "AutomaticCheck"),
+        ):
+            self.run_loop(6, advance)
+        self.assertEqual([e.get("cause") for e in self.events[1:5]], ["tunnel_pending"] * 4)
+        self.assertEqual(self.events[5]["cause"], "recovery_expired")
+
+    def test_changed_exit_cancels_queued_rebuild_and_starts_new_window(self):
+        import recovery_watch as rw
+
+        clock = [0]
+        self.svc.suspend_capture = Mock(return_value=True)
+        self.svc.health.side_effect = UnknownTunnelStatus()
+
+        def advance(tick):
+            clock[0] += 60
+            if tick == 4:
+                self.cfg["main"]["exit"] = "other"
+
+        with patch.object(rw, "monotonic", side_effect=lambda: clock[0]):
+            self.run_loop(9, advance)
+        self.assertEqual([i for i,e in enumerate(self.events) if e.get("cause") == "recovery_expired"], [8])
+
+    def test_spawn_failure_replaces_stale_receipt_and_consumes_manual_nonce(self):
+        self.cfg["main"]["update_nonce"] = "new"
+        receipt = self.run / "update.json"
+        receipt.write_text(json.dumps(dict(request_id="old", state="success")))
+        with patch.object(m, "AutomaticCheck"), patch.object(
+            m.subprocess, "Popen", side_effect=OSError("fixture")
+        ) as spawn:
+            self.run_loop(2)
+        spawn.assert_called_once()
+        result = json.loads(receipt.read_text())
+        self.assertEqual((result["request_id"], result["state"]), ("new", "failed"))
+        self.assertIn("未启动", result["phase"])
+        self.assertEqual(result["next_due_at"], result["started_at"] + 300)
+
+    def test_spawn_failure_does_not_overwrite_newer_progress(self):
+        receipt = self.run / "update.json"
+        newer = dict(request_id="newer", state="running")
+
+        def fail(*args, **kwargs):
+            receipt.write_text(json.dumps(newer))
+            raise OSError("fixture")
+
+        with patch.object(m, "AutomaticCheck"), patch.object(m.subprocess, "Popen", side_effect=fail):
+            self.run_loop(1)
+        self.assertEqual(json.loads(receipt.read_text()), newer)
 
     def test_failed_background_worker_schedules_retry_without_stopping_tunnel(self):
         job = SimpleNamespace(poll=lambda: 1, returncode=1)

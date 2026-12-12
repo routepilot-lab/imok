@@ -24,7 +24,7 @@ MAX_RESPONSE_TTL = 300
 BACKUP_SOCKS_PORT = 15581
 # Allow a short burst while TCP connections are still warming up. The
 # admission limit includes running requests across all device policies.
-UDP_WORKERS = 48
+UDP_WORKERS = 24
 UDP_MAX_PENDING = 256
 UDP_MAX_QUEUE_AGE = 3.0
 UDP_MAX_WAITERS = 32
@@ -711,6 +711,13 @@ def block_aaaa_for(policy, spec):
     return value
 
 
+def ipv6_proxy_for(policy):
+    value = policy.get("ipv6_proxy", False)
+    if not isinstance(value, bool):
+        raise ValueError("DNS IPv6 listener policy must be boolean")
+    return value
+
+
 def run_dns(spec):
     from dns_runtime import DNSRuntime
 
@@ -928,22 +935,31 @@ def run_dns(spec):
     try:
         for policy in runtime.policies:
             port = policy["port"]
-            for tcp in (False, True):
-                listener = socket.socket(
-                    socket.AF_INET, socket.SOCK_STREAM if tcp else socket.SOCK_DGRAM
-                )
-                sockets.append(listener)
-                if tcp:
-                    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-                listener.settimeout(0.5)
-                listener.bind(("0.0.0.0", port))
-                if tcp:
-                    listener.listen(32)
-                thread = threading.Thread(
-                    target=receive_tcp if tcp else receive_udp, args=(listener, policy), daemon=True
-                )
-                thread.start()
-                threads.append(thread)
+            families = (
+                (socket.AF_INET, socket.AF_INET6) if policy["ipv6_proxy"] else (socket.AF_INET,)
+            )
+            for family in families:
+                for tcp in (False, True):
+                    listener = socket.socket(
+                        family, socket.SOCK_STREAM if tcp else socket.SOCK_DGRAM
+                    )
+                    sockets.append(listener)
+                    if family == socket.AF_INET6:
+                        # Keep the IPv4 socket authoritative for mapped IPv4 peers.
+                        listener.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+                    if tcp:
+                        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    listener.settimeout(0.5)
+                    listener.bind(("::" if family == socket.AF_INET6 else "0.0.0.0", port))
+                    if tcp:
+                        listener.listen(32)
+                    thread = threading.Thread(
+                        target=receive_tcp if tcp else receive_udp,
+                        args=(listener, policy),
+                        daemon=True,
+                    )
+                    thread.start()
+                    threads.append(thread)
         runtime.start()
         if runtime.classifier is not None:
             threading.Thread(target=runtime.classifier.run, args=(stop,), daemon=True).start()

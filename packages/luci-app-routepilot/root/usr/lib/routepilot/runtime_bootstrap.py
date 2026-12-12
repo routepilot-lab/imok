@@ -459,7 +459,10 @@ def download_progress(m, ident, phase="download_base"):
             and rows
             and len(rows) <= MAX_PACKAGES
         ):
-            archive = work / "root/var/cache/apt/archives"
+            root = work / "root"
+            if plan.get("upgrade") is True:
+                root = m.BASE / (".runtime-stage-" + ident)
+            archive = root / "var/cache/apt/archives"
             if not all(
                 re.fullmatch(DEB_NAME, name) and type(size) is int and 0 < size <= m.MAX_UPLOAD
                 for name, size in rows.items()
@@ -508,7 +511,7 @@ def update_apt(m, root, origin):
     )
 
 
-def signed_plan(m, root, candidate, origin):
+def signed_plan(m, root, candidate, origin, *, install=None):
     empty = root / "var/cache/apt/imok-empty"
     empty.mkdir(parents=True, exist_ok=True)
     listing = m.run(
@@ -521,7 +524,7 @@ def signed_plan(m, root, candidate, origin):
             "--print-uris",
             "--download-only",
         ]
-        + install_args(candidate["version"]),
+        + (install if install is not None else install_args(candidate["version"])),
         60,
     )
     rows = []

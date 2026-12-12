@@ -10,7 +10,7 @@ const cases=String.raw`
  let resolveStatus;
  mockedFS.read=p=>p.endsWith('/status.json')?new Promise(resolve=>{readCalls.push(p);resolveStatus=resolve;}):originalRead(p);
  readCalls=[];const view=new View(),data=await view.load();
- assert.ok(data.initialOverviewRead instanceof Promise,'snapshot must not block page load');
+ assert.ok(typeof data.initialOverviewRead?.then === 'function','snapshot must not block page load');
  const node=await view.render(data);await new Promise(setImmediate);
  assert.ok(!node.textContent.includes('隧道已连接'),'pending read must not fabricate connected status');
  const firstPoll=tick(),readsBefore=readCalls.length;

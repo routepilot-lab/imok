@@ -17,6 +17,31 @@ const cases=String.raw`
  await mount('');assert.equal(node.attrs['data-page'],'rules-overview');assert.equal(view.handleSaveApply,null);assert.equal(view.handleSave,null);assert.ok(node.textContent.includes('当前下载版本来源与校验摘要'));assert.ok(node.find(e=>e.tag==='a'&&e.textContent==='编辑来源与频率'&&e.attrs.href.endsWith('/rules/sources')));
  for(const section of ['overview','sources','manage','custom']){assert.ok(node.find(e=>e.tag==='a'&&e.attrs.href==='/admin/services/routepilot/rules/'+section));assert.equal(menu['admin/services/routepilot/rules/'+section].hidden,true);}
  assert.ok(!node.find(e=>e.attrs['aria-label']==='规则内容范围'));assert.equal(actions.filter(a=>a[0]==='rules-query').length,0,'overview does not fetch full rule contents');
+ // A stale receipt must neither finish the new request nor leave the user waiting forever.
+ const realNow=Date.now, savedRead=mockedFS.read.bind(mockedFS);
+ let receipt={request_id:'previous',state:'success',phase:'old result'};
+ mockedFS.read=p=>p.endsWith('/update.json')?Promise.resolve(JSON.stringify(receipt)):savedRead(p);
+ const submitted=await button('立即更新已保存来源').attrs.click();
+ assert.ok(submitted.nonce);
+ const receivedAt=Date.now();
+ Date.now=()=>receivedAt+46000;
+ await tick();
+ assert.match(lastModal.textContent,/尚未确认后台是否接收/);
+ const reread=lastModal.find(e=>e.tag==='button'&&e.textContent==='重新读取实际状态');
+ assert.ok(reread);
+ await reread.attrs.click();
+ assert.equal(config.update_nonce,submitted.nonce);
+ assert.doesNotMatch(lastModal.textContent,/old result/);
+ receipt={request_id:submitted.nonce,state:'success',phase:'matching result'};
+ await tick();
+ assert.match(lastModal.textContent,/matching result/);
+ Date.now=realNow;
+ const failed=await button('立即更新已保存来源').attrs.click();
+ receipt={request_id:failed.nonce,state:'failed',phase:'更新任务未启动，保留现有规则并按计划重试'};
+ await tick();
+ assert.match(lastModal.textContent,/更新任务未启动/);
+ assert.doesNotMatch(lastModal.textContent,/尚未确认后台是否接收/);
+ mockedFS.read=savedRead;
  // Sources are editable on their own page. A preset changes only the input draft.
  await mount('sources');assert.ok(node.textContent.includes('当前已保存地址：https://old.example.com/china'));assert.ok(node.textContent.includes('已下载版本来源：https://downloaded.example.com/china'));assert.ok(node.textContent.includes('可能有缓存延迟'));
  const sourceFields=lastMap.children[0].children.map(o=>o.option).sort();assert.deepEqual(sourceFields,['china_domains_url','china_url','gfw_url','update_hours','whitelist_url']);
@@ -43,4 +68,4 @@ const cases=String.raw`
  console.log('Rules sections: secondary routes, isolated source/custom forms, editable presets, saved-only updates and revision-bound personal CRUD passed');
 })().catch(e=>{console.error(e);process.exitCode=1;});
 `;
-vm.runInNewContext(harness+cases,{require,__dirname,console,Buffer,TextEncoder,setImmediate,process},{filename:__filename});
+vm.runInNewContext(harness+cases,{require,__dirname,console,Buffer,Date,TextEncoder,setImmediate,process},{filename:__filename});

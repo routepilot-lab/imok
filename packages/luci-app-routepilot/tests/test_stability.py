@@ -1,6 +1,7 @@
 from input_fixture import stage
 import base64
 import json
+import os
 import sys
 import tempfile
 import time
@@ -128,18 +129,245 @@ class StabilityTest(unittest.TestCase):
             s.tunnel_ready()
             self.assertIsNone(s.recovery_started)
 
-    def test_persistent_tunnel_failure_has_bounded_recovery_window(self):
-        s = service.Service()
-        s.recovery_started = 1
+    def test_enable_rejects_ninth_enabled_policy_before_any_write(self):
+        cfg = dict(main={"scope": "devices"}, policies=[dict(enabled="1") for _ in range(9)])
         with (
-            patch.object(service.time, "monotonic", return_value=22),
-            patch.object(
-                service, "cli", return_value=SimpleNamespace(stdout="Status update: Connecting")
-            ),
+            patch.object(control, "boot_config", return_value=cfg),
+            patch.object(control, "read_config", return_value=cfg),
+            patch.object(control, "command") as command,
         ):
-            with self.assertRaisesRegex(RuntimeError, "等待超时"):
-                s.tunnel_ready()
+            with self.assertRaisesRegex(ControlError, "最多同时启用 8"):
+                control.set_enabled("enable")
+        command.assert_not_called()
+
+    def test_pending_state_defers_to_supervisor_deadline_and_clears_on_connection(self):
+        s = service.Service()
+        with patch.object(service, "read_status") as status, patch.object(
+            service.time, "monotonic"
+        ) as clock:
+            for second in (1, 61, 121, 181, 241):
+                clock.return_value = second
+                status.return_value = service.TunnelStatus.CONNECTING
+                with self.assertRaises(service.TunnelPending):
+                    s.tunnel_ready()
+                self.assertEqual(s.recovery_started, 1)
+            status.return_value = service.TunnelStatus.CONNECTED
+            s.tunnel_ready()
             self.assertIsNone(s.recovery_started)
+
+    def test_routing_digest_matches_old_format_and_invalidates_replaced_rules(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as tmp:
+            rules = Path(tmp)
+            cfg = {"main": {"scope": "devices", "apply_nonce": "1"}, "policies": []}
+            p = rules / "china.txt"
+            p.write_bytes(b"original")
+            expected = hashlib.sha256(json.dumps({"main": {"scope": "devices"}, "policies": []}, sort_keys=True).encode() + b"original").hexdigest()
+            self.assertEqual(service.routing_digest(cfg, rules), expected)
+            cfg["main"]["apply_nonce"] = "2"
+            with patch.object(Path, "open", side_effect=AssertionError("unchanged rules were reopened")):
+                self.assertEqual(service.routing_digest(cfg, rules), expected)
+            new = rules / "new"
+            new.write_bytes(b"replaced")
+            os.utime(new, ns=(p.stat().st_atime_ns, p.stat().st_mtime_ns))
+            new.replace(p)
+            changed = service.routing_digest(cfg, rules)
+            self.assertNotEqual(changed, expected)
+            p.unlink()
+            self.assertNotEqual(service.routing_digest(cfg, rules), changed)
+
+    def test_memory_sample_stays_with_child_and_missing_proc_cannot_trigger_pressure(self):
+        from warp_memory import WarpMemory
+        with tempfile.TemporaryDirectory() as tmp, patch("warp_memory.time.monotonic") as clock:
+            proc = Path(tmp)
+            (proc / "22").mkdir()
+            status = proc / "22/status"
+            status.write_text("VmRSS: 5000 kB\nRssAnon: 3000 kB\n")
+            (proc / "meminfo").write_text("MemAvailable: 50 kB\n")
+            memory = WarpMemory(proc, proc)
+            plane = SimpleNamespace(client_process=Mock(pid=22, **{"poll.return_value": None}))
+            clock.return_value = 1
+            first = memory.sample(plane)
+            self.assertEqual(first["anon_kib"], 3000)
+            status.write_text("VmRSS: 80000 kB\nRssAnon: 71000 kB\n")
+            clock.return_value = 15
+            self.assertEqual(memory.sample(plane), first)
+            clock.return_value = 16
+            last = memory.sample(plane)
+            self.assertEqual(last["anon_kib"], 71000)
+            self.assertEqual(len(json.loads((proc / "connection-events.json").read_text())["memory"]), 2)
+            plane.client_process.poll.return_value = -9
+            self.assertEqual(memory.sample(plane), last)
+            plane.client_process = Mock(pid=23, **{"poll.return_value": None})
+            self.assertIsNone(memory.sample(plane))
+
+    def test_memory_recovery_handles_hard_anon_limit_and_joint_pressure_with_cooldown(self):
+        from warp_memory import WarpMemory
+        with tempfile.TemporaryDirectory() as tmp, patch("warp_memory.time.monotonic") as clock:
+            proc = Path(tmp)
+            (proc / "22").mkdir()
+            proc_status = proc / "22/status"
+            proc_status.write_text("RssAnon: 240000 kB\nVmRSS: 260000 kB\n")
+            host = proc / "meminfo"
+            host.write_text("MemAvailable: 100000 kB\n")
+            plane = SimpleNamespace(client_process=Mock(pid=22, **{"poll.return_value": None}))
+            memory = WarpMemory(proc, proc)
+
+            def tick(t, enabled=True):
+                clock.return_value = t
+                return memory.should_recover(enabled, memory.sample(plane))
+
+            for t in (1, 16, 31):
+                self.assertFalse(tick(t, False))
+            for t in (46, 61):
+                self.assertFalse(tick(t))
+            host.write_text("MemAvailable: 200000 kB\n")
+            self.assertFalse(tick(76))
+            # Hard RssAnon ceiling (>= 320 MiB) triggers even on zero-swap routers before MemAvailable collapses.
+            proc_status.write_text("RssAnon: 340000 kB\nVmRSS: 360000 kB\n")
+            for t in (91, 106, 110):
+                self.assertFalse(tick(t))
+            self.assertTrue(tick(121))
+            memory = WarpMemory(proc, proc)
+            for t in (136, 151, 166, 990, 1005):
+                self.assertFalse(tick(t))
+            self.assertTrue(tick(1021))
+            plane.client_process.poll.return_value = -9
+            self.assertFalse(tick(3000))
+
+    def test_emergency_memory_ceiling_bypasses_regular_cooldown_and_records_companion_pids(self):
+        from warp_memory import WarpMemory
+
+        with tempfile.TemporaryDirectory() as tmp, patch("warp_memory.time.monotonic") as clock:
+            proc = Path(tmp)
+            sup_pid = os.getpid()
+            for pid in (22, 33, sup_pid):
+                (proc / str(pid)).mkdir(exist_ok=True)
+            warp_status = proc / "22/status"
+            dns_status = proc / "33/status"
+            sup_status = proc / f"{sup_pid}/status"
+            warp_status.write_text("RssAnon: 340000 kB\nVmRSS: 360000 kB\n")
+            dns_status.write_text("RssAnon: 12000 kB\nVmRSS: 18000 kB\n")
+            sup_status.write_text("RssAnon: 20000 kB\nVmRSS: 28000 kB\n")
+            (proc / "meminfo").write_text("MemAvailable: 240000 kB\n")
+            plane = SimpleNamespace(client_process=Mock(pid=22, **{"poll.return_value": None}))
+            dns = SimpleNamespace(child=Mock(pid=33, **{"poll.return_value": None}))
+            memory = WarpMemory(proc, proc)
+
+            def tick(t):
+                clock.return_value = t
+                return memory.should_recover(True, memory.sample(plane, dns))
+
+            self.assertFalse(tick(10))
+            self.assertEqual(memory.latest["dns_pid"], 33)
+            self.assertEqual(memory.latest["dns_anon_kib"], 12000)
+            self.assertEqual(memory.latest["supervisor_pid"], sup_pid)
+            self.assertEqual(memory.latest["supervisor_anon_kib"], 20000)
+            self.assertFalse(tick(25))
+            self.assertTrue(tick(40))  # First recovery at t=40 sets 15-min cooldown until 940.
+
+            memory = WarpMemory(proc, proc)
+            # Ordinary 340 MiB remains gated by the 15-min cooldown at t=200.
+            for t in (180, 195, 210):
+                self.assertFalse(tick(t))
+            # Emergency spike >= 416 MiB after >= 120s bypasses the 15-min cooldown within 15s.
+            warp_status.write_text("RssAnon: 440000 kB\nVmRSS: 460000 kB\n")
+            self.assertFalse(tick(225))
+            self.assertTrue(tick(240))
+
+    def test_crossing_emergency_threshold_preserves_eligible_regular_recovery(self):
+        from warp_memory import WarpMemory, SAMPLE_INTERVAL
+
+        with tempfile.TemporaryDirectory() as tmp:
+            memory = WarpMemory(Path(tmp))
+            memory.child = Mock(**{"poll.return_value": None})
+
+            def observe(t, anon):
+                memory.next_sample = t + SAMPLE_INTERVAL
+                return memory.should_recover(True, dict(anon_kib=anon * 1024, available_kib=200 * 1024))
+
+            self.assertFalse(observe(10, 330))
+            self.assertFalse(observe(25, 330))
+            self.assertTrue(observe(40, 420))
+            # A new emergency cannot use the expired regular timer to skip its own cooldown.
+            for t in range(55, 160, 15):
+                self.assertFalse(observe(t, 420))
+            self.assertTrue(observe(160, 420))
+
+    def test_slow_growth_records_each_fresh_sample_and_rotates_with_bounded_size(self):
+        import warp_memory
+
+        with tempfile.TemporaryDirectory() as folder, patch.object(warp_memory.time, "monotonic") as clock:
+            root = Path(folder)
+            (root / "33").mkdir()
+            (root / "meminfo").write_text("MemAvailable: 140000 kB\n")
+            memory = warp_memory.WarpMemory(root, root)
+            plane = SimpleNamespace(client_process=Mock(pid=33, **{"poll.return_value": None}))
+            with patch.object(warp_memory, "SAMPLE_LOG_BYTES", 380):
+                for i in range(12):
+                    (root / "33/status").write_text(f"RssAnon: {1000+i} kB\nVmRSS: 2200 kB\n")
+                    clock.return_value = 15 * i
+                    memory.sample(plane)
+                    memory.sample(plane)
+            values = []
+            for name in ("memory-samples.previous.jsonl", "memory-samples.jsonl"):
+                path = root / name
+                self.assertLessEqual(path.stat().st_size, 380)
+                values.extend(json.loads(line)["anon_kib"] for line in path.read_text().splitlines())
+            self.assertGreater(len(values), 1)
+            self.assertLess(len(values), 12)
+            self.assertEqual(values, list(range(1012 - len(values), 1012)))
+            self.assertEqual(len(json.loads((root / "connection-events.json").read_text())["memory"]), 1)
+
+    def test_established_tunnel_absorbs_short_blip_then_withdraws_after_grace(self):
+        s = service.Service()
+        s.plane = Mock()
+        s.dns = Mock()
+        s.compiled = {"vnet": "11111111-1111-4111-8111-111111111111"}
+        with (
+            patch.object(service, "read_status") as status,
+            patch.object(service, "cli") as cli_mock,
+            patch.object(service.time, "monotonic") as clock,
+        ):
+            status.return_value = service.TunnelStatus.CONNECTED
+            clock.return_value = 10
+            s.tunnel_ready()
+            status.return_value = service.TunnelStatus.DISCONNECTED
+            clock.return_value = 20
+            s.tunnel_ready()
+            s.plane.restore_bootstrap_resolv.assert_called_once()
+            cli_mock.assert_called_once_with("connect", check=False)
+            status.return_value = service.TunnelStatus.CONNECTING
+            clock.return_value = 30
+            s.tunnel_ready()
+            status.return_value = service.TunnelStatus.CONNECTED
+            clock.return_value = 32
+            s.tunnel_ready()
+            s.plane.sync_tunnel_resolv.assert_called_once()
+            self.assertIsNone(s.transient_pending_since)
+            # If the outage exceeds TRANSIENT_PENDING_GRACE (15s), capture withdraws cleanly.
+            status.return_value = service.TunnelStatus.CONNECTING
+            clock.return_value = 50
+            s.tunnel_ready()
+            clock.return_value = 65
+            with self.assertRaises(service.TunnelPending):
+                s.tunnel_ready()
+
+    def test_connecting_during_initial_apply_never_resends_connect(self):
+        import warp_control
+        vnet = "11111111-1111-4111-8111-111111111111"
+        for initial, count in (("Connecting", 0), ("Disconnected", 1)):
+            def cli(*args, **kwargs):
+                if args[0] == "vnet":
+                    return SimpleNamespace(stdout="Currently selected: " + vnet)
+                return SimpleNamespace(stdout="Status update: " + initial)
+            with patch.object(mplane, "cli", side_effect=cli) as calls, patch.object(
+                warp_control, "ensure_protocol", return_value={"protocol": "MASQUE", "managed": False}
+            ), patch.object(mplane.time, "sleep"):
+                with self.assertRaises(service.TunnelPending) as pending:
+                    mplane.Plane().connect(vnet)
+                self.assertEqual(sum(c.args == ("connect",) for c in calls.call_args_list), count)
+                self.assertEqual(pending.exception.state.value, initial.lower())
 
     def test_event_history_is_bounded_and_does_not_copy_error_text(self):
         with (

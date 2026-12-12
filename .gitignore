@@ -1,4 +1,5 @@
 .local/
+.agents/skills/apple-design/
 .env
 .env.*
 !.env.example

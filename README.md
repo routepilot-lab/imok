@@ -2,6 +2,8 @@
 
 > **最新正式版 v0.2.38-37**。WARP 进程退出后自动恢复原线路，完善策略路由、DNS 与安装稳定性。支持按客户端选协议和出口，以及局域网设备流量统计。[本版更新](docs/releases/v0.2.38-37.md)
 
+本地开发候选为 **4.0.0-1**，已在一台现有路由器上验证保留配置升级，并逐页检查了 14 个页面。正式版仍为 v0.2.38-37。本轮整改的实机范围与待验证项见[已知限制](docs/KNOWN_LIMITS.md)。
+
 ## 使用前提
 
 准备自己的 Cloudflare Zero Trust 团队及已部署出口。已验证平台为 GL.iNet GL-MT6000、ARM64、OpenWrt 24.10。全新设备及其他架构请先核对[已知限制](docs/KNOWN_LIMITS.md)和[实机验收清单](docs/HARDWARE_ACCEPTANCE.md)。
@@ -116,13 +118,13 @@ Workers 保留授权、域名 / 项目选择、部署、证书、PROXYIP、入�
 
 ## 本版做了哪些验证？
 
-- 32 组本地检查通过，涵盖插件与服务端回归、前端、LuCI 契约、资源哈希和可重复构建。
-- 隔离环境使用真实 WARP 进程，三次终止后均在约 14–16 秒恢复到同一个公网 IPv4。试验使用独立的 Cloudflare 默认出口。
-- GL-MT6000 实机原地升级后，原配置、WARP 注册和实际出口保持一致，8 项 DNS 查询通过。
+- 插件与服务端回归、前端检查、目标 LuCI 契约、资源哈希、可重复构建和发布保护测试通过。
+- 使用 Argon 2.2.9.4 样式和 Chromium 验证 14 个页面的桌面与手机布局，覆盖自动、浅色和深色模式。此前实测过独立 WireGuard 客户端联网与选定出口。
+- 在 GL-MT6000 实机验证了保留设置升级、原 MASQUE 隧道、HTTPS 与 DNS。
 
 空白路由器完整首装与注册、APT 升级和运行环境恢复仍需实机核验。[发布检查记录](docs/evidence/0.2.38-37/PUBLICATION_CHECKS.json) · [实机验收清单](docs/HARDWARE_ACCEPTANCE.md)
 
-主线路故障撤回接管时可能使用宽带直连；本插件不提供 IPv6 代理，可阻断 IPv6 或明确允许其直连。普通“导出配置”不包含客户端私钥、手机订阅、个人规则覆盖及第三方授权，迁移前请阅读说明。
+主线路故障撤回接管时可能使用宽带直连；IPv6 可阻断或明确允许其直连。本地测试版 `0.2.38-40` 支持已核验主线路的公网 IPv6 全部代理，并可自动读取当前出口地址，范围与限制见[已知限制](docs/KNOWN_LIMITS.md)。普通“导出配置”不包含客户端私钥、手机订阅、个人规则覆盖及第三方授权，迁移前请阅读说明。
 
 ## 开发、反馈与支持
 
@@ -140,4 +142,4 @@ python3 packages/luci-app-routepilot/tools/check_all.py --luci-core /path/to/tar
 
 imOK brings Cloudflare WARP / MASQUE, existing organization egress routes, per-device and LAN policies, DNS diagnostics, and independent client profiles into one OpenWrt / LuCI console. Enable up to eight LAN device policies with one shared router egress. Manage up to 32 independent client profiles in one Cloudflare team, each with its own MASQUE or WireGuard registration and choice of available egress. Registration is subject to team limits and permissions. MASQUE supports direct import, QR codes and private subscriptions; WireGuard supports configuration files and QR codes.
 
-**v0.2.38-37 is the current stable release.** It restores the saved WARP line after a daemon exit and improves policy routing, DNS, and installer reliability. The kit includes the IPK, first-install and reinstall scripts, source, instructions, and checksums. An in-place upgrade was verified on a GL-MT6000, and three isolated runs with a real WARP daemon restored the same public IPv4 after termination. Full fresh-device enrollment still needs hardware validation.
+**v0.2.38-37 is the current stable plugin release.** It restores the saved WARP line after a daemon exit and improves policy routing, DNS, and installer reliability. The kit includes the IPK, first-install and reinstall scripts, source, instructions, and checksums. An in-place upgrade was verified on a GL-MT6000, and three isolated runs with a real WARP daemon restored the same public IPv4 after termination. Full fresh-device enrollment still needs hardware validation.

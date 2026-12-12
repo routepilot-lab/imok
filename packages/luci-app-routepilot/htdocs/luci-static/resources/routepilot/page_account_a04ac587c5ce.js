@@ -2,14 +2,15 @@
 'require baseclass';
 
 return baseclass.extend({
-  render: function (centerGroup, panel, protocol, warpInfo, refreshProtocol, guide) {
+  render: function (centerGroup, panel, protocol, warpInfo, refreshProtocol, guide, memoryRecovery, dailyRebuild) {
     return centerGroup('advanced', _('主线路账户与连接协议'), null, [
       guide,
       panel(_('协议设置'), _('保存并应用后切换协议，主线路会短暂重连。'), [
         protocol,
         warpInfo,
         E('div', { class: 'rp-actions' }, [refreshProtocol])
-      ])
+      ]),
+      panel(_('内存保护'), null, [memoryRecovery, dailyRebuild])
     ]);
   },
   protocolComparison: function ({
@@ -453,7 +454,9 @@ return baseclass.extend({
       else if (!enabled && runtimeBlocked)
         summary = _('请先完成 WARP 安装或维护，再登录 Cloudflare。');
       else if (directoryPending)
-        summary = registeredHere ? _('路由器已注册，正在读取账户出口。') : _('正在检查账户。');
+        summary = registeredHere
+          ? _('路由器已注册，正在读取账户出口（最长约 18 秒）。')
+          : _('正在检查账户，出口读取最长约 18 秒。');
       else if (catalogReady) {
         var catalogResult = catalog.networks.length
           ? _('已读取 %s 个账户网络，连通性待验证。').replace('%s', String(catalog.networks.length))
@@ -463,9 +466,7 @@ return baseclass.extend({
         if (catalog.available) summary = _('上次的出口目录已过期。请点击「检查账户」重新读取。');
         else
           summary =
-            registeredHere || catalog.last_success_at
-              ? _('已注册路由器，暂时无法读取出口目录。请重新检查账户。')
-              : _('读取出口目录失败。请检查 WARP 登录环境，再点「检查账户」重试。');
+            catalog.message || _('读取出口目录失败，请点「检查账户」重试；当前连接未改动。');
       } else if (accountActive) summary = _('当前 WARP 隧道已连接，可重新读取账户目录。');
       else if (registrationPending)
         summary = loginReady
@@ -523,6 +524,28 @@ return baseclass.extend({
     o.rmempty = false;
     o = pageOption(
       'advanced',
+      form.Flag,
+      'warp_memory_recovery',
+      _('内存紧张时恢复 WARP'),
+      _(
+        '默认启用。WARP 匿名内存达到 320 MiB，或达到 224 MiB 且整机可用内存不高于 128 MiB，持续 30 秒可重建，常规间隔至少 15 分钟。达到 416 MiB，或达到 320 MiB 且可用内存不高于 64 MiB，持续 15 秒可紧急重建，距上次重建至少 2 分钟。重建时连接短暂中断，设备遵循已保存的断网保护策略。'
+      )
+    );
+    o.default = '1';
+    o.rmempty = false;
+    o = pageOption(
+      'advanced',
+      form.Flag,
+      'warp_daily_rebuild',
+      _('每日定时重建 WARP'),
+      _(
+        '默认启用，与内存保护独立。连续运行满 6 小时后，在路由器当地时间凌晨 4 点至 5 点之间最多重建一次，连接会短暂中断。时区未确认时暂缓。'
+      )
+    );
+    o.default = '1';
+    o.rmempty = false;
+    o = pageOption(
+      'advanced',
       form.Value,
       'organization',
       _('组织名称（只在首次登录时填写）'),
@@ -539,6 +562,9 @@ return baseclass.extend({
         ? true
         : _('只填团队名称（字母、数字或连字符），不填 .cloudflareaccess.com、网址或邮箱');
     };
+    // Organization changes belong to the guarded, scoped backend command.
+    o.write = function () {};
+    o.remove = function () {};
     var organizationOption = o;
     o = pageOption('advanced', form.Button, '_prepare', _('启动独立登录环境'));
     o.inputtitle = _('准备登录环境');

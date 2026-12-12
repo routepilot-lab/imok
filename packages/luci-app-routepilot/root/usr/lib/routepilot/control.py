@@ -14,7 +14,9 @@ from egress_guard import boot_config, scope as guard_scope, validate_activation
 from functools import partial
 from importlib import import_module
 from lan_discovery import lan_interfaces
-from masque_config import device_lan, live_lan_networks, selected_lans
+from masque_config import (
+    POLICY_LIMIT_MESSAGE, device_lan, exceeds_device_limit, live_lan_networks, selected_lans,
+)
 from public_errors import ControlError
 from service import Service
 from supervisor import run
@@ -37,6 +39,8 @@ def set_enabled(action):
         cfg = read_config()
         main = cfg["main"]
         try:
+            if exceeds_device_limit(cfg):
+                raise ValueError(POLICY_LIMIT_MESSAGE)
             rows = live_lan_networks(selected_lans(main), lan_interfaces())
             if main.get("scope", "devices") == "devices":
                 policies = [row for row in cfg["policies"] if row.get("enabled") == "1"]
@@ -261,4 +265,4 @@ def main():
             raise SystemExit(str(error))
         if isinstance(error, BlockingIOError):
             raise SystemExit("另一个操作正在进行，请稍后再试")
-        raise SystemExit("操作未完成，请核对服务状态和登录有效期；未显示凭据")
+        raise SystemExit("操作未完成，原因尚未确认；请重新读取运行状态后重试")

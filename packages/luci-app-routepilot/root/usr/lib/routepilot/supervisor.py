@@ -16,6 +16,8 @@ import speed_compare
 import prepared_exit
 from masque_config import (
     EmptyChinaRules,
+    POLICY_LIMIT_MESSAGE,
+    exceeds_device_limit,
     compile_config,
     live_lan_networks,
     selected_lans,
@@ -26,7 +28,9 @@ from connection_events import record
 from diagnostics import AutomaticCheck
 from egress_guard import boot_config
 from worker_backend import WorkerLineFailure, WorkerPlane, WorkerStartupFailure
-from warp_cli import UNKNOWN_WARNING, UnknownTunnelStatus
+from warp_cli import UNKNOWN_WARNING, TunnelRecoveryExpired, UnknownTunnelStatus, WarpClientExited
+from warp_memory import MemoryPressureRecovery, WarpMemory
+from recovery_watch import DailyRebuild, RecoveryWatch, ScheduledRebuild
 from warp_bootstrap_dns import FIELDS as WARP_DNS_FIELDS
 
 from lan_discovery import lan_interfaces
@@ -60,7 +64,8 @@ def output(state, message, devices=(), **extra):
         0o644,
     )
     global _last_event
-    event = (state, extra.get("recovering", False), extra.get("fallback"), extra.get("runtime_id"))
+    event = (state, extra.get("recovering", False), extra.get("fallback"), extra.get("runtime_id"),
+             extra.get("cause"), extra.get("initial_status"))
     if event != _last_event:
         # Only fixed public state and context; never raw errors or identity.
         record(
@@ -72,6 +77,9 @@ def output(state, message, devices=(), **extra):
                 fallback=extra.get("fallback"),
                 backend=extra.get("backend"),
                 runtime_id=extra.get("runtime_id"),
+                cause=extra.get("cause"),
+                initial_status=extra.get("initial_status"),
+                warp_memory=extra.get("warp_memory"),
             ),
         )
         _last_event = event
@@ -83,6 +91,16 @@ class ConfigCheckError(Exception):
     def __init__(self, original):
         super().__init__(str(original))
         self.original = original
+
+
+def snapshot_config(cfg):
+    # Keep only UCI input, never the compiled rules, live LAN list or personal overlays.
+    main = cfg["main"].copy()
+    main.pop("lan_networks", None)
+    result = dict(main=main, policies=[row.copy() for row in cfg["policies"]])
+    if "connections" in cfg:
+        result["connections"] = cfg["connections"]
+    return result
 
 
 def validate_configuration(cfg, service, schedule, endpoint_manager):
@@ -245,14 +263,16 @@ def apply_running_configuration(cfg, service, previous):
     return previous, waiting, waiting_message, digest
 
 
-def schedule_update(cfg, service, schedule, last_nonce, update_message, update_job_id):
-    nonce = cfg["main"].get("update_nonce", "")
+def collect_update(cfg, service, schedule, update_message, update_job_id):
+    """Reap completed workers even when the line is down. Never start a download here."""
     try:
         if service.update_job and service.update_job.poll() is not None:
             succeeded = service.update_job.returncode == 0
             finish_interrupted_update()
             progress = __import__("rules_schedule").read(RUN / "update.json")
-            blocked = progress.get("state") == "blocked"
+            blocked = (
+                progress.get("request_id") == update_job_id and progress.get("state") == "blocked"
+            )
             completed = schedule.finish(
                 cfg["main"],
                 succeeded,
@@ -270,12 +290,26 @@ def schedule_update(cfg, service, schedule, last_nonce, update_message, update_j
                 update_message = "规则状态已由后续确认或回退操作更新"
             service.update_job = None
             update_job_id = None
+    except OSError:
+        update_message = "更新计划无法持久保存，保留当前线路；请检查存储空间"
+    return update_message, update_job_id
+
+
+def schedule_update(cfg, service, schedule, last_nonce, update_message, update_job_id, *, low_memory=False):
+    nonce = cfg["main"].get("update_nonce", "")
+    try:
         if not service.update_job and schedule.due(cfg["main"]):
+            if low_memory and (not nonce or nonce == schedule.data.get("last_nonce")):
+                return last_nonce, "可用内存不足，自动规则更新稍后重试", update_job_id
             job = (
                 nonce
                 if nonce and nonce != schedule.data.get("last_nonce")
                 else "auto-" + uuid.uuid4().hex
             )
+            from rules_schedule import read
+
+            receipt = RUN / "update.json"
+            prior = read(receipt)
             schedule.start(cfg["main"], job)
             update_job_id = job
             try:
@@ -288,8 +322,29 @@ def schedule_update(cfg, service, schedule, last_nonce, update_message, update_j
                     env={**os.environ, "ROUTEPILOT_UPDATE_ID": job},
                 )
             except Exception:
-                schedule.finish(cfg["main"], False)
+                update_job_id = None
+                last_nonce = nonce
                 update_message = "更新任务未启动，保留现有规则并按计划重试"
+                if schedule.finish(cfg["main"], False, request_id=job) is not False:
+                    plan = schedule.plan(cfg["main"])
+                    if schedule.data.get("request_id") == job and read(receipt) == prior:
+                        atomic(
+                            receipt,
+                            json.dumps(
+                                dict(
+                                    state="failed",
+                                    request_id=job,
+                                    phase=update_message,
+                                    started_at=int(plan["last_attempt_at"]),
+                                    finished_at=int(time.time()),
+                                    last_success_at=plan["last_success_at"],
+                                    next_due_at=plan["next_due_at"],
+                                    counts={},
+                                ),
+                                ensure_ascii=False,
+                            ),
+                            0o644,
+                        )
             else:
                 update_message = "规则正在后台更新"
                 last_nonce = nonce
@@ -299,7 +354,8 @@ def schedule_update(cfg, service, schedule, last_nonce, update_message, update_j
 
 
 def publish_running(
-    cfg, service, schedule, waiting, waiting_message, digest, guard_wait, update_message
+    cfg, service, schedule, waiting, waiting_message, digest, guard_wait, update_message,
+    memory=None, *, rejected_nonce=None,
 ):
     scope_message = (
         (
@@ -323,6 +379,12 @@ def publish_running(
         tunnel = {"tunnel_status": "unknown", "tunnel_warning": UNKNOWN_WARNING}
     else:
         message = (service.plane.protocol or "WARP") + " 已连接；"
+        connected_since = getattr(service, "connected_since", None)
+        if connected_since is not None:
+            tunnel["warp_colo"] = service.plane.tunnel_colo(service.runtime_id, connected_since)
+    if rejected_nonce is not None:
+        message = POLICY_LIMIT_MESSAGE + "新设置未应用，继续使用上次生效的配置。" + message
+        tunnel["rejected_nonce"] = rejected_nonce
     output(
         "running",
         message + scope_message + "。" + guard_wait + update_message,
@@ -332,7 +394,15 @@ def publish_running(
         egress_guard=service.egress_guard.state,
         exit=service.compiled["exit"],
         exit_ip=service.exit_ip,
+        ipv6_proxy=bool(service.compiled.get("ipv6_proxy", False)),
+        ipv6_exit_ip=getattr(service, "ipv6_exit_ip", ""),
+        ipv6_proxy_warning=(
+            getattr(service, "ipv6_proxy_warning", "")
+            or service.compiled.get("ipv6_proxy_warning", "")
+        ),
+        ipv6_guard=getattr(getattr(service, "ipv6_guard", None), "state", "off"),
         runtime_id=service.runtime_id,
+        warp_memory=memory,
         generation=digest,
         protocol="Workers" if service.backend == "worker" else (service.plane.protocol or "WARP"),
         endpoint_generation=__import__("endpoint_control").generation(),
@@ -371,6 +441,12 @@ def run():
     stage_restored_preferences()
     endpoint_manager = Manager()
     service = Service()
+    memory = WarpMemory(RUN)
+    stall = RecoveryWatch()
+    daily = DailyRebuild()
+    pending_rebuild = None
+    recovery_key = None
+    last_applied = None
     connectivity_check = AutomaticCheck(RUN)
     boot = boot_config()
     if boot["main"].get("enabled") == "1":
@@ -403,6 +479,19 @@ def run():
                 speed_compare.expire_queued()
                 try:
                     cfg = read_config()
+                    rejected_nonce = None
+                    if cfg["main"].get("enabled") != "1":
+                        last_applied = None
+                    elif exceeds_device_limit(cfg):
+                        # A stale LuCI tab or an external UCI write can bypass form validation.
+                        # Revalidate the entire previous selection, including leases and health.
+                        if last_applied is None:
+                            raise ValueError(POLICY_LIMIT_MESSAGE)
+                        rejected_nonce = cfg["main"].get("apply_nonce", "")
+                        cfg = snapshot_config(last_applied)
+                    update_message, update_job_id = collect_update(
+                        cfg, service, schedule, update_message, update_job_id
+                    )
                     enabled, preparing = validate_configuration(
                         cfg, service, schedule, endpoint_manager
                     )
@@ -410,6 +499,17 @@ def run():
                     raise
                 except Exception as error:
                     raise ConfigCheckError(error) from error
+                main = cfg["main"]
+                selected = main.get("exit", "seoul")
+                target = (enabled, preparing, main.get("backend"), main.get("warp_protocol"),
+                          selected, main.get("vnet_" + selected), main.get("organization"))
+                if target != recovery_key:
+                    stall.healthy()
+                    pending_rebuild = None
+                    service.recovery_started = service.recovery_reason = service.connected_since = None
+                    service.transient_pending_since = None
+                    service.recovery_connect_sent = False
+                    recovery_key = target
                 if endpoint_manager.recover_requested(service, cfg["main"]):
                     previous = None
                 if not enabled and not preparing:
@@ -485,6 +585,19 @@ def run():
                         service.plane.dns_preferences = {
                             key: cfg["main"][key] for key in WARP_DNS_FIELDS if key in cfg["main"]
                         }
+                    if pending_rebuild is not None and desired == "masque":
+                        # Raised inside the loop so the existing protected cleanup
+                        # stops the stuck client before the next start.
+                        failure, pending_rebuild = pending_rebuild, None
+                        if isinstance(failure, MemoryPressureRecovery):
+                            if memory.begin_pending(
+                                main.get("warp_memory_recovery", "1") != "0", service.plane
+                            ):
+                                raise failure
+                        else:
+                            stall.escalated()
+                            raise failure
+                    pending_rebuild = None
                     if desired != "worker" or service.compiled is None:
                         service.plane.start()
                     elif not service.plane.running:
@@ -499,6 +612,7 @@ def run():
                         enabled
                         and service.backend != "worker"
                         and service.recovery_started is not None
+                        and service.compiled is None
                     ):
                         service.tunnel_ready()
                     if not enabled:
@@ -512,10 +626,16 @@ def run():
                                 speed_compare.finish(comparison, restored=False)
                                 comparison = None
                                 waiting_message += "；发生在线路对比测试恢复期间"
+                            if rejected_nonce is None:
+                                # Withdrawal confirms this selection even without a live lease.
+                                last_applied = snapshot_config(cfg)
+                            else:
+                                waiting_message = POLICY_LIMIT_MESSAGE + "新设置未应用。" + waiting_message
                             output(
                                 "waiting_devices",
                                 "暂无已核验的代理设备。" + waiting_message,
                                 pending_devices=waiting,
+                                rejected_nonce=rejected_nonce,
                                 egress_guard=service.egress_guard.state,
                                 scope="devices",
                                 applied_nonce=cfg["main"].get("apply_nonce", ""),
@@ -567,8 +687,24 @@ def run():
                                 comparison["restore_deadline"] = time.monotonic() + 30
                                 previous = None
                                 continue
+                        sample = memory.sample(service.plane, getattr(service, "dns", None))
+                        if memory.should_recover(
+                            desired == "masque"
+                            and cfg["main"].get("warp_memory_recovery", "1") != "0"
+                            and not comparison and not service.update_job and not guard_wait, sample
+                        ):
+                            raise MemoryPressureRecovery()
+                        if daily.due(
+                            desired == "masque"
+                            and cfg["main"].get("warp_daily_rebuild", "1") != "0"
+                            and not comparison and not service.update_job and not guard_wait,
+                            getattr(service.plane, "client_process", None),
+                        ):
+                            raise ScheduledRebuild()
+                        low_memory = sample is not None and sample["available_kib"] < 96 * 1024
                         last_nonce, update_message, update_job_id = schedule_update(
-                            cfg, service, schedule, last_nonce, update_message, update_job_id
+                            cfg, service, schedule, last_nonce, update_message, update_job_id,
+                            low_memory=low_memory,
                         )
                         publish_running(
                             cfg,
@@ -579,13 +715,24 @@ def run():
                             digest,
                             guard_wait,
                             update_message,
+                            sample,
+                            rejected_nonce=rejected_nonce,
                         )
-                        if not guard_wait:
+                        if rejected_nonce is None:
+                            last_applied = snapshot_config(cfg)
+                        stall.healthy()
+                        if not guard_wait and not low_memory:
                             try:
                                 connectivity_check.tick()
                             except OSError:
                                 pass  # Diagnostic startup must never withdraw a working route.
             except (TunnelPending, UnknownTunnelStatus) as error:
+                sample = memory.sample(service.plane, getattr(service, "dns", None))
+                if isinstance(error, TunnelPending) and service.recovery_started is None:
+                    service.recovery_started = time.monotonic()
+                    service.recovery_reason = error.state
+                    service.connected_since = None
+                    service.recovery_connect_sent = error.connect_sent
                 try:
                     direct = service.suspend_capture()
                 except Exception:
@@ -613,12 +760,29 @@ def run():
                     fallback=fallback,
                     egress_guard=service.egress_guard.state,
                     recovering=True,
+                    cause="status_unknown" if unknown else "tunnel_pending",
+                    initial_status=error.state.value if not unknown and error.state else None,
+                    warp_memory=sample,
                     scope=cfg["main"].get("scope", "devices"),
                     attempted_nonce=cfg["main"].get("apply_nonce", ""),
                     **tunnel,
                 )
+                if cfg["main"].get("enabled") == "1" and service.backend != "worker":
+                    # An active download can wait only until the shared recovery
+                    # deadline. Service.stop cancels it before restarting WARP.
+                    stall.degraded()
+                    if memory.should_recover(
+                        cfg["main"].get("warp_memory_recovery", "1") != "0", sample, True
+                    ):
+                        pending_rebuild = MemoryPressureRecovery()
+                    elif stall.due():
+                        pending_rebuild = TunnelRecoveryExpired(None if unknown else error.state)
             except Exception as error:
                 failure = error.original if isinstance(error, ConfigCheckError) else error
+                sample = memory.sample(service.plane, getattr(service, "dns", None))
+                cause = {TunnelRecoveryExpired: "recovery_expired", WarpClientExited: "client_exited",
+                         MemoryPressureRecovery: "memory_recovery",
+                         ScheduledRebuild: "scheduled_rebuild"}.get(type(failure))
                 main_config = cfg["main"] if cfg is not None else {}
                 worker_selected = (
                     main_config.get("enabled") == "1" and main_config.get("backend") == "worker"
@@ -661,6 +825,7 @@ def run():
                         pass
                 if not direct:
                     direct = service.stop(restore=False)["direct"]
+                    stall.restarted()
                 previous = None
                 # Known validation messages contain no credential values.
                 message = (
@@ -680,6 +845,10 @@ def run():
                 output(
                     "error",
                     message + "；" + target + "：" + FALLBACK_MESSAGE[fallback],
+                    cause=cause,
+                    initial_status=(failure.state.value
+                                    if isinstance(failure, TunnelRecoveryExpired) and failure.state else None),
+                    warp_memory=sample,
                     fallback=fallback,
                     egress_guard=service.egress_guard.state,
                     scope=scope,

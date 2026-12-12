@@ -150,7 +150,8 @@ return baseclass.extend({
     ui,
     checkMapBeforeSave,
     checkGuardBeforeSave,
-    guardDraft
+    guardDraft,
+    ipv6ProxyStatus
   }) {
     var s = m.section(form.GridSection, 'policy', '', ''),
       o;
@@ -204,7 +205,8 @@ return baseclass.extend({
             'mode',
             'mac',
             'ip',
-            'egress_guard'
+            'egress_guard',
+            'ipv6_mode'
           ]);
           if (
             (main.scope || 'devices') === 'devices' &&
@@ -337,7 +339,7 @@ return baseclass.extend({
       'egress_guard',
       _('断网保护'),
       _(
-        '仅在「按设备选择」模式下生效。此设备等待出口、转发和 DNS 就绪后按所选策略联网。检测到线路中断时重新阻断外网和普通 DNS，IPv6 外网始终阻断。启用前请关闭软、硬件流量卸载。'
+        '仅在「按设备选择」模式下生效。此设备等待出口、转发和 DNS 就绪后按所选策略联网。IPv6 代理还需通过实际出口核验。检测到线路中断时重新阻断外网和普通 DNS；未启用 IPv6 代理时阻断 IPv6 外网。启用前请关闭软、硬件流量卸载。'
       )
     );
     o.default = '0';
@@ -352,11 +354,12 @@ return baseclass.extend({
       'ipv6_mode',
       _('IPv6 处理方式'),
       _(
-        '仅按设备模式生效。允许直连会绕过代理隧道 和全部代理规则，可能使用宽带真实出口；不创建 IPv6。分流模式为“保持原样”时 IPv6 本就不受管理，此项不生效。'
-      )
+        '仅按设备模式生效。代理会把公网 IPv6 全部送往当前主线路出口，不套用 IPv4 分流；不支持的出口及 Workers 备用保持阻断。允许直连会绕过代理规则，可能使用宽带真实出口。不会创建 IPv6。分流模式为“保持原样”时不接管 IPv6。'
+      ) + (ipv6ProxyStatus ? ' ' + ipv6ProxyStatus().message : '')
     );
     o.value('inherit', _('跟随默认'));
     o.value('block', _('阻断 IPv6'));
+    o.value('proxy', _('代理 IPv6（公网全部走所选出口）'));
     o.value('direct', _('允许 IPv6 直连'));
     o.default = 'inherit';
     o.rmempty = false;

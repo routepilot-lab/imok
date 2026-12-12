@@ -6,6 +6,7 @@ import re
 import tempfile
 from runtime import RUN, atomic, command
 from egress_guard import boot_config, scope
+from ipv6_plane import proxy_selectors
 from public_errors import ControlError
 import endpoint_control as endpoint
 
@@ -13,8 +14,11 @@ INPUT = RUN / "settings-import-input"
 UCI = Path("/etc/config/routepilot")
 
 
-def normalize_guard(row):
+def normalize_settings(row):
     if row[".type"] == "main":
+        # Request IDs belong to the source supervisor, including in older v2/v3 files.
+        row.pop("update_nonce", None)
+        row.pop("apply_nonce", None)
         row.pop("egress_guard", None)
     elif row.get("egress_guard") == "inherit":
         row["egress_guard"] = "0"
@@ -86,7 +90,7 @@ def validate(document):
 
             preferences(item)
             item.update(preparing="0", backend="masque")
-        normalize_guard(item)
+        normalize_settings(item)
         clean.append(item)
     if main != 1:
         raise ControlError("备份缺少总配置")
@@ -112,7 +116,7 @@ def export():
             row = dict(value)
             row[".name"] = name
             if row.get(".type") in ("main", "policy"):
-                normalize_guard(row)
+                normalize_settings(row)
                 rows.append(row)
         document = dict(
             format="routepilot-masque-v3",
@@ -155,8 +159,10 @@ def import_settings(request_id):
         rows, preferences = validate(read_request(INPUT, request_id, 264192))
         endpoint.reject_new_requests()
         current = boot_config()
-        if current["main"].get("enabled") == "1" and scope(current):
-            raise ControlError("当前已启用断网保护，导入会替换接管范围；请先手动关闭保护")
+        if (RUN / "ipv6-guard-owner.json").exists() or (
+            current["main"].get("enabled") == "1" and (scope(current) or proxy_selectors(current))
+        ):
+            raise ControlError("当前断网保护尚未撤回，导入会替换接管范围；请先关闭接管并确认清理完成")
         # No real config is touched until the target UCI parser accepts the whole document.
         with tempfile.TemporaryDirectory(prefix="routepilot-import-", dir=RUN) as folder:
             directory = Path(folder)

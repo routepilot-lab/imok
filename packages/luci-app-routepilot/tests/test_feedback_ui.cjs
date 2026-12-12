@@ -64,7 +64,15 @@ for(const state of ['unreachable','deployment_error'])assert.equal(feedback.work
 
 const saved = { enabled: true, nonce: 'n1' };
 const summary = (next, proof) => feedback.overviewSummary(saved, next, proof, now);
-assert.equal(feedback.overviewSummary({ enabled: false }, null, null, now).reason, 'disabled');
+const stopped = (snapshot) => feedback.overviewSummary({ enabled: false, nonce: 'stop' }, snapshot, null, now);
+assert.equal(stopped(null).reason, 'stale');
+assert.equal(stopped(status).reason, 'stopping');
+assert.equal(stopped({...status, state:'error', attempted_nonce:'stop'}).reason, 'stop_failed');
+assert.equal(stopped({...status, state:'disabled', applied_nonce:'stop'}).reason, 'disabled');
+assert.equal(summary({...status, ipv6_guard:'blocking'}, 'success').reason, 'ipv6');
+assert.equal(summary({...status, ipv6_proxy_warning:'synthetic'}, 'success').state, 'partial');
+assert.equal(summary({...status, ipv6_guard:'unverified'}, 'success').reason, 'ipv6_unknown');
+assert.equal(summary({...status, ipv6_guard:'off'}, 'success').reason, 'verified');
 assert.equal(summary({ ...status, time: 80 }).reason, 'stale');
 assert.equal(summary({ ...status, state: 'waiting_devices' }).reason, 'devices');
 assert.equal(summary({ ...status, egress_guard: 'blocking' }).reason, 'guard');

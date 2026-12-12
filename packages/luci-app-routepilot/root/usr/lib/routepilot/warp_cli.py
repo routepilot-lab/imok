@@ -26,6 +26,24 @@ class InvalidDirectory(ValueError):
     """The client directory could not establish which exit is selected."""
 
 
+class TunnelPending(RuntimeError):
+    def __init__(self, state, *, connect_sent=False):
+        super().__init__("WARP 隧道尚未连接，未接管设备")
+        self.state = state if isinstance(state, TunnelStatus) else None
+        self.connect_sent = connect_sent
+
+
+class TunnelRecoveryExpired(RuntimeError):
+    def __init__(self, state):
+        super().__init__("WARP 恢复等待超时，正在重建本插件专用客户端")
+        self.state = state
+
+
+class WarpClientExited(RuntimeError):
+    def __init__(self):
+        super().__init__("WARP 进程已退出，正在按已保存配置重新建立线路")
+
+
 class UnknownTunnelStatus(RuntimeError):
     """Status text could not establish whether a requested change is safe."""
 
@@ -56,6 +74,29 @@ def read_status(cli, *, timeout=None):
     ):
         return TunnelStatus.UNAVAILABLE
     return state
+
+
+def read_tunnel_colo(cli):
+    """Return only the edge code reported by this tunnel's local WARP daemon."""
+    try:
+        result = cli("tunnel", "stats", check=False, timeout=1)
+    except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode:
+        return None
+    values = re.findall(r"^[ \t]*Colo:[ \t]*([^\r\n]*)", result.stdout, re.M | re.I)
+    if len(values) != 1:
+        return None
+    # Linux warp-cli formats tunnel stats as "Colo: {} ({})"; accept the
+    # standalone code as well. Never infer a code from an endpoint or city name.
+    fields = re.fullmatch(r"([^()]+?)(?:[ \t]+\(([^()]+)\))?", values[0].strip())
+    if not fields:
+        return None
+    codes = {
+        field.strip().upper() for field in fields.groups()
+        if field is not None and re.fullmatch(r"[A-Za-z]{3}", field.strip())
+    }
+    return codes.pop() if len(codes) == 1 else None
 
 
 def parse_version(text):

@@ -153,7 +153,8 @@ def save_organization(request_id=None):
         old = cfg.get("organization", "")
         if cfg.get("enabled") == "1" and org != old:
             raise ControlError("主线路正在使用，请先手动关闭再更换组织；原账户未改动")
-        nonce = cfg.get("apply_nonce") or str(time.time_ns())
+        nonce = cfg.get("apply_nonce") if org == old else None
+        nonce = nonce or str(time.time_ns())
         if org != old or not cfg.get("apply_nonce"):
             command(["uci", "set", "routepilot.main.organization=" + org])
             command(["uci", "set", "routepilot.main.apply_nonce=" + nonce])

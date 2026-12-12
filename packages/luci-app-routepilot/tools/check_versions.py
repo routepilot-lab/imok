@@ -56,6 +56,11 @@ def check(project=PROJECT, package=PACKAGE, build_version=VERSION):
         rf"routepilot-lab/imok/releases/tag/v({VERSION_PATTERN})",
         rf"(?:imOK-|luci-app-routepilot_)({VERSION_PATTERN})(?:-install-kit|-public-source|_all)",
     ]
+    candidate = re.findall(rf"本地开发候选为\s*\*{{0,2}}({VERSION_PATTERN})", readme)
+    if candidate != [build_version]:
+        raise ValueError(
+            f"build version: README.md local candidate {candidate} must match {build_version}"
+        )
     for name, body in (("README.md", readme), ("INSTALL.zh-CN.md", install)):
         versions = {version for pattern in stable_refs for version in re.findall(pattern, body)}
         if name == "README.md" and not versions:

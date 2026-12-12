@@ -45,13 +45,15 @@ class Schedule:
 
     def resolve(self, now=None):
         """An explicit publication resolves a decline without inventing a download success."""
+        now = time.time() if now is None else now
         with self.edit():
             self.data.update(
                 blocked=False,
                 failures=0,
                 running=False,
                 request_id="",
-                last_resolution_at=time.time() if now is None else now,
+                last_resolution_at=now,
+                schedule_anchor_at=now,
             )
 
     def metadata(self):
@@ -94,7 +96,9 @@ class Schedule:
             meta = self.metadata()
             success = meta.get("downloaded_at", meta.get("time", 0))
         failures = data.get("failures", 0)
-        base = max(last, success, data.get("last_resolution_at", 0))
+        # A corrected clock may put older events in the future. Keep the history
+        # for display, but schedule from the most recent action in execution order.
+        base = data.get("schedule_anchor_at", max(last, success, data.get("last_resolution_at", 0)))
         retry = bool(failures and failures <= len(RETRIES) and not data.get("blocked"))
         if retry:
             due = last + RETRIES[failures - 1]
@@ -103,7 +107,7 @@ class Schedule:
         else:
             due = base + interval if base else now
         # Wall clock moved backwards: avoid postponing retries by an arbitrary future date.
-        if last > now + interval or success > now + interval:
+        if not data.get("blocked") and base > now + interval:
             due = now
         enabled = main.get("enabled") == "1"
         state = (
@@ -152,6 +156,7 @@ class Schedule:
         with self.edit():
             self.data.update(
                 last_attempt_at=now,
+                schedule_anchor_at=now,
                 last_nonce=main.get("update_nonce", ""),
                 request_id=job,
                 running=True,
@@ -167,7 +172,7 @@ class Schedule:
                 return False
             self.data.update(running=False, blocked=blocked)
             if success:
-                self.data.update(last_success_at=now, failures=0)
+                self.data.update(last_success_at=now, schedule_anchor_at=now, failures=0)
             elif not blocked:
                 self.data["failures"] = self.data.get("failures", 0) + 1
         return True

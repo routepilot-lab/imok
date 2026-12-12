@@ -16,11 +16,14 @@ from runtime_guard import guarded_start, release_plane
 from warp_bootstrap_dns import bootstrap_resolver, select_resolver
 from warp_cli import (
     InvalidDirectory,
+    TunnelPending,
     TunnelStatus,
     UnknownTunnelStatus,
+    WarpClientExited,
     parse_directory,
     parse_selected_network,
     read_status,
+    read_tunnel_colo,
 )
 
 ROOT = Path("/opt/routepilot/runtime")
@@ -29,6 +32,14 @@ EXIT_SELECTION_MISMATCH = "WARP 当前出口与已保存出口不同；检测未
 HOST = "rp-host"
 PEER = "rp-client"
 NETNS_CONFIG = Path("/etc/netns") / NS / "resolv.conf"
+RETRYABLE_PROBE_CODES = {6, 7, 18, 28, 35, 52, 56}
+
+from ipv6_plane import (
+    ensure_namespace as ensure_ipv6_namespace,
+    namespace_rules as ipv6_namespace_rules,
+    warp_has_ipv6,
+    verify_namespace as verify_ipv6_namespace,
+)
 
 
 def net(args, **kwargs):
@@ -128,6 +139,16 @@ def fw4_rule_text(devices, wan, proxy, control, *, preview_offload=False):
                 % (ingress, p["ip"]),
             ]
         )
+        if backend == "masque" and p.get("ipv6_mode") == "proxy":
+            source6 = ('iifname "%s"' % p["lan_interface"]) + (
+                "" if p.get("scope") == "lan" else " ether saddr %s" % p["mac"]
+            )
+            lines.extend([
+                'insert rule inet fw4 input %s meta nfproto ipv6 meta l4proto { tcp, udp } th dport %d ct status dnat accept comment "routepilot-device-dns6"'
+                % (source6, p.get("dns_port", 12100 + index)),
+                'insert rule inet fw4 forward %s meta nfproto ipv6 oifname "rp-host" accept comment "routepilot-device-out6"' % source6,
+                'insert rule inet fw4 forward iifname "rp-host" oifname "%s" meta nfproto ipv6 ct state established,related accept comment "routepilot-device-return6"' % p["lan_interface"],
+            ])
     text = (
         "\n".join(lines).replace('"eth1"', '"' + wan + '"').replace('"rp-host"', '"' + proxy + '"')
         + "\n"
@@ -140,8 +161,9 @@ def fw4_rule_text(devices, wan, proxy, control, *, preview_offload=False):
     return text
 
 
-def tunnel_resolv(text):
-    """Strip non-global WAN peers once tunnel connects unless warp-svc owns loopback DNS."""
+def tunnel_resolv(text, *, pinned_private=()):
+    """Strip non-global WAN peers once tunnel connects unless warp-svc owns loopback DNS
+    or the administrator explicitly configured private bootstrap resolvers."""
     servers, others = [], []
     for line in text.splitlines():
         parts = line.split()
@@ -154,6 +176,19 @@ def tunnel_resolv(text):
         others.append(line)
     if any(ip.is_loopback for _, ip in servers):
         return text
+    explicit = []
+    for raw in pinned_private:
+        try:
+            addr = ipaddress.IPv4Address(raw)
+        except (ipaddress.AddressValueError, TypeError, ValueError):
+            continue
+        if not addr.is_global and not addr.is_loopback and str(addr) not in explicit:
+            explicit.append(str(addr))
+    if explicit:
+        # Prefer tunnel-routed 1.1.1.1 while keeping the administrator's verified
+        # private bootstrap resolver as fallback instead of unprobed 223.5.5.5.
+        kept = ["nameserver 1.1.1.1", *(f"nameserver {ip}" for ip in explicit)]
+        return "\n".join([*kept, *others]) + "\n"
     kept = [line for line, ip in servers if ip.is_global]
     if not kept:
         kept = ["nameserver 1.1.1.1"]
@@ -175,8 +210,58 @@ class Plane:
         self.protocol_checked = 0
         self.protocol_observed_at = 0
         self.protocol_warning = ""
+        self.colo_session = None
+        self.colo_checked = 0
+        self.colo = None
         self.dns_preferences = None
         self.warp_dns = None
+        self.bootstrap_resolv_active = False
+        self.ipv6_enabled = False
+
+    def _pinned_private_resolvers(self):
+        raw = []
+        prefs = self.dns_preferences
+        if isinstance(prefs, dict):
+            mode = prefs.get("warp_dns_mode", "auto")
+            if mode == "pinned":
+                raw.append(prefs.get("warp_dns_pinned", ""))
+            elif mode == "custom":
+                custom = prefs.get("warp_dns_custom", ())
+                if isinstance(custom, (list, tuple)):
+                    raw.extend(custom)
+        if isinstance(self.warp_dns, dict) and self.warp_dns.get("source") in ("pinned", "custom"):
+            raw.append(self.warp_dns.get("address", ""))
+        result = []
+        for item in raw:
+            try:
+                addr = ipaddress.IPv4Address(item)
+            except (ipaddress.AddressValueError, TypeError, ValueError):
+                continue
+            if not addr.is_global and not addr.is_loopback and str(addr) not in result:
+                result.append(str(addr))
+        return tuple(result)
+
+    def sync_tunnel_resolv(self):
+        chroot_resolv = ROOT / "etc/resolv.conf"
+        if chroot_resolv.is_file():
+            atomic(
+                NETNS_CONFIG,
+                tunnel_resolv(
+                    chroot_resolv.read_text(),
+                    pinned_private=self._pinned_private_resolvers(),
+                ),
+                0o644,
+            )
+            self.bootstrap_resolv_active = False
+
+    def restore_bootstrap_resolv(self):
+        chroot_resolv = ROOT / "etc/resolv.conf"
+        if chroot_resolv.is_file():
+            try:
+                atomic(NETNS_CONFIG, chroot_resolv.read_text(), 0o644)
+                self.bootstrap_resolv_active = True
+            except OSError:
+                pass
 
     def exists(self):
         return any(
@@ -188,7 +273,7 @@ class Plane:
     def start(self):
         if self.owned:
             if self.client_process is None or self.client_process.poll() is not None:
-                raise RuntimeError("WARP 进程已退出，正在按已保存配置重新建立线路")
+                raise WarpClientExited()
             if not self.exists():
                 raise RuntimeError("WARP 专用网络已丢失，正在重新建立线路")
             return
@@ -274,6 +359,7 @@ class Plane:
                 resolver, self.warp_dns = select_resolver(wan, net, self.dns_preferences)
             atomic(NETNS_CONFIG, resolver, 0o644)
             atomic(ROOT / "etc/resolv.conf", resolver, 0o644)
+            self.bootstrap_resolv_active = True
             if not os.path.ismount(ROOT / "proc"):
                 command(["mount", "-t", "proc", "proc", str(ROOT / "proc")])
             # Regenerate machine id only on a fresh installation, not a migration.
@@ -341,6 +427,15 @@ class Plane:
                 fw4_install([])
         except (OSError, RuntimeError, ValueError, IndexError, subprocess.TimeoutExpired):
             pass
+
+    def tunnel_colo(self, runtime_id, connected_since):
+        session = (runtime_id, connected_since)
+        now = time.monotonic()
+        if session != self.colo_session or now - self.colo_checked >= 30:
+            self.colo = read_tunnel_colo(cli)
+            self.colo_checked = now
+            self.colo_session = session
+        return self.colo
 
     def optimize(self):
         if self.client_pid and time.monotonic() - self.protocol_checked >= 12:
@@ -434,7 +529,9 @@ class Plane:
                 state = read_status(tunnel_cli)
             if state is TunnelStatus.UNKNOWN:
                 raise UnknownTunnelStatus()
-            if state is not TunnelStatus.CONNECTED:
+            connect_sent = state is TunnelStatus.DISCONNECTED
+            initial_state = None if state is TunnelStatus.CONNECTED else state
+            if connect_sent:
                 tunnel_cli("connect")
             for _ in range(20):
                 state = read_status(tunnel_cli)
@@ -442,9 +539,14 @@ class Plane:
                     break
                 if state is TunnelStatus.UNKNOWN:
                     raise UnknownTunnelStatus()
+                if initial_state is None:
+                    initial_state = state
+                if state is TunnelStatus.DISCONNECTED and not connect_sent:
+                    tunnel_cli("connect")
+                    connect_sent = True
                 time.sleep(bounded_timeout(1))
             else:
-                raise RuntimeError("WARP 隧道尚未连接，未接管设备")
+                raise TunnelPending(initial_state, connect_sent=connect_sent)
             try:
                 effective = parse_settings(tunnel_cli("settings").stdout)
                 self.protocol = effective["protocol"]
@@ -460,16 +562,49 @@ class Plane:
             if state is TunnelStatus.UNKNOWN:
                 raise UnknownTunnelStatus()
             raise RuntimeError("隧道接口尚未就绪")
-        # Host curl inside the namespace uses a tunnel-safe resolver.
-        atomic(NETNS_CONFIG, tunnel_resolv((ROOT / "etc/resolv.conf").read_text()), 0o644)
+        # Host curl inside the namespace uses a tunnel-safe resolver while preserving explicit private fallbacks.
+        self.sync_tunnel_resolv()
         return state
 
+    def prepare_ipv6(self):
+        if not warp_has_ipv6(net):
+            raise RuntimeError("WARP 尚无可用 IPv6 隧道地址，IPv6 保持阻断")
+        ensure_ipv6_namespace(command, net)
+        self.ipv6_enabled = True
+
+    def probe_ipv6(self, expected, *, timeout=5):
+        if not self.ipv6_enabled or not warp_has_ipv6(net):
+            raise RuntimeError("IPv6 隧道接口未就绪，未放行 IPv6")
+        result = net([
+            "curl", "-q", "--noproxy", "*", "--interface", "if!CloudflareWARP", "-6",
+            "-fsS", "--connect-timeout", str(min(3, timeout)), "--max-time", str(timeout),
+            "https://www.cloudflare.com/cdn-cgi/trace",
+        ], timeout=timeout + 1)
+        fields = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+        observed = ipaddress.IPv6Address(fields.get("ip", ""))
+        allowed = {str(ipaddress.IPv6Address(value)) for value in expected}
+        if not observed.is_global or str(observed) not in allowed:
+            raise ValueError("实际 IPv6 出口不属于所选服务器，IPv6 保持阻断")
+        return str(observed)
+
+    def check_ipv6(self, *, deadline=None):
+        if not self.ipv6_enabled:
+            raise RuntimeError("IPv6 专用转发尚未启用")
+        verify_ipv6_namespace(net, deadline=deadline)
+
     def forward(self, devices):
+        ipv6 = any(d.get("ipv6_mode") == "proxy" and d["mode"] != "direct" for d in devices)
+        if ipv6 and not self.ipv6_enabled:
+            self.prepare_ipv6()
         ips = [d["ip"] for d in devices if d["mode"] != "direct"]
-        # Guard every forwarded phone/DNS packet against accidental plain-WAN fallback.
+        # Guard every forwarded phone/DNS packet against accidental plain-WAN fallback,
+        # drop invalid conntrack packets that skip NAT (preventing Martian drops on TUN),
+        # and reset mid-stream orphaned TCP packets so clients immediately reconnect cleanly.
         sources = ", ".join(ips + ["10.254.239.1"])
         text = """table inet routepilot_forward {
  chain guard { type filter hook forward priority -5; policy accept;
+  ct state invalid drop
+  iifname "rp-client" meta l4proto tcp ct state new tcp flags & (syn | rst) != syn reject with tcp reset
   iifname "rp-client" ip saddr { %s } oifname != "CloudflareWARP" reject
  }
  chain namespace_nat { type nat hook postrouting priority 99; policy accept;
@@ -477,6 +612,8 @@ class Plane:
  }
 }
 """ % (sources, sources)
+        if ipv6:
+            text = ipv6_namespace_rules(text)
         exists = (
             net(["nft", "list", "table", "inet", "routepilot_forward"], check=False).returncode == 0
         )
@@ -500,9 +637,31 @@ class Plane:
         if strict:
             args[1:1] = ["-q", "--noproxy", "*", "--interface", "if!CloudflareWARP"]
         options = {"timeout": timeout} if timeout is not None else {}
-        result = net(args + ["https://www.cloudflare.com/cdn-cgi/trace"], **options)
-        fields = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
-        return fields.get("ip", "")
+        attempts = 1 if (strict or timeout is not None) else 2
+        for attempt in range(attempts):
+            try:
+                result = net(
+                    args + ["https://www.cloudflare.com/cdn-cgi/trace"],
+                    check=False,
+                    **options,
+                )
+            except (RuntimeError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                if attempt + 1 >= attempts:
+                    raise
+            else:
+                code = getattr(result, "returncode", 0)
+                if code:
+                    if code not in RETRYABLE_PROBE_CODES or attempt + 1 >= attempts:
+                        raise RuntimeError("ip 检查失败；请查看本机管理员诊断")
+                else:
+                    fields = dict(
+                        line.split("=", 1) for line in result.stdout.splitlines() if "=" in line
+                    )
+                    ip = fields.get("ip", "")
+                    if ip or attempt + 1 >= attempts:
+                        return ip
+            time.sleep(0.5)
+        return ""
 
     def stop(self):
         if not self.owned and not (RUN / "masque-owner.json").exists():
@@ -540,4 +699,6 @@ class Plane:
             self.client_pid = None
         (RUN / "masque-owner.json").unlink(missing_ok=True)
         self.owned = False
+        self.bootstrap_resolv_active = False
+        self.ipv6_enabled = False
         release_plane(self)

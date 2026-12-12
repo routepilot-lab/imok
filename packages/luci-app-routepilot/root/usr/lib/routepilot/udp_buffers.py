@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 import socket
 
-BUFFER_BYTES = 4 * 1024 * 1024
+BUFFER_BYTES = 2 * 1024 * 1024
 INGRESS = tuple(
     ipaddress.ip_network(n)
     for n in (

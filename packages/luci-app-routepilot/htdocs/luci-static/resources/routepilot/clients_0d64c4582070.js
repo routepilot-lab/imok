@@ -2469,7 +2469,14 @@ return baseclass.extend({
         'aria-live': 'polite',
         hidden: true
       });
-    var addClient = button(_(_('新增客户端')), newClient, true),
+    var devicePicker = E('select', {
+      class: 'imok-device-picker', 'aria-label': _('选择客户端'),
+      change: function (event) {
+        selected = event.target.value;
+        draw();
+      }
+    });
+    var addClient = button(_('新增客户端'), newClient),
       teamNote = E('p', { class: 'imok-client-notice', hidden: true });
     var root = E('div', { class: 'rp-layout', 'data-page': 'clients' }, [
       E('link', { rel: 'stylesheet', href: stylesheet }),
@@ -2504,7 +2511,8 @@ return baseclass.extend({
         notice,
         teamNote,
         E('div', { class: 'imok-client-workspace' }, [
-          E('section', { class: 'imok-panel', 'aria-label': _(_('客户端列表')) }, [
+          devicePicker,
+          E('section', { class: 'imok-panel imok-device-sidebar', 'aria-label': _(_('客户端列表')) }, [
             E('div', { class: 'imok-panel-heading' }, [
               E('h3', {}, _(_('我的客户端'))),
               E('p', { class: 'rp-help' }, _(_('只显示本模块创建的身份')))
@@ -2684,6 +2692,16 @@ return baseclass.extend({
           if (root.isConnected && serial !== refreshSerial && !inFlight) return refresh(false);
         });
     }
+    // Only remember the local draft ID in this tab, never the authorization link.
+    function emailDraft(id) {
+      var key = 'imok.pendingClient';
+      try {
+        if (id === undefined) return window.sessionStorage.getItem(key);
+        if (id) window.sessionStorage.setItem(key, id);
+        else window.sessionStorage.removeItem(key);
+      } catch (ignore) {}
+      return null;
+    }
     function newClient() {
       var team = data.team && data.team.name;
       if (!team) return;
@@ -2714,8 +2732,13 @@ return baseclass.extend({
               dismiss(submit);
               if (!root.isConnected) return;
               selected = v.client.id;
-              message(_(_('本地客户端记录已创建，可以继续授权并注册。')));
-              return refresh();
+              var createdId = selected;
+              message(_('本地客户端记录已创建，可以继续授权并注册。'));
+              return refresh().then(function () {
+                if (!root.isConnected || selected !== createdId || data.load_error) return;
+                var action = detail.querySelector('[data-client-enroll]');
+                if (action && !action.disabled) action.focus();
+              });
             })
             .catch(function (e) {
               modalError(error, e);
@@ -2751,12 +2774,17 @@ return baseclass.extend({
         E('option', { value: 'email' }, _(_('邮箱授权'))),
         E('option', { value: 'service' }, _(_('填写服务令牌')))
       ]);
-      method.value = saved ? 'saved' : 'email';
+      var resuming = emailDraft() === row.id;
+      method.value = saved && !resuming ? 'saved' : 'email';
       var token = E('textarea', {
-        rows: 3,
+        rows: 2,
+        maxlength: 15000,
+        autocapitalize: 'none',
+        placeholder: _('粘贴以 com.cloudflare.warp:// 开头的完整链接'),
         autocomplete: 'off',
         spellcheck: 'false',
-        'aria-label': _('官方登录授权链接')
+        'aria-label': _('官方登录授权链接'),
+        'aria-describedby': 'imok-link-error'
       });
       var clientId = E('input', {
         type: 'text',
@@ -2775,21 +2803,79 @@ return baseclass.extend({
         terms = E('input', { type: 'checkbox', required: true });
       var error = E('p', { hidden: true, role: 'alert', class: 'imok-client-error' }),
         url = 'https://' + row.organization + '.cloudflareaccess.com/warp';
-      var emailPane = E('div', {}, [
-        E(
-          'p',
-          { class: 'rp-help' },
-          _(
-            '打开团队授权页完成邮箱登录。若浏览器询问是否打开 WARP，请先取消，然后复制成功页上的授权链接并粘贴到下方。'
-          )
-        ),
-        E(
-          'a',
-          { class: 'btn', href: url, target: '_blank', rel: 'noopener noreferrer' },
-          _('打开 Cloudflare 官方授权页')
-        ),
-        field(_('官方授权链接或团队 JWT'), token)
+      var linkError = E('p', { id: 'imok-link-error', hidden: true, role: 'alert', class: 'imok-client-error' });
+      var formatHint = E('p', { class: 'imok-format-hint', role: 'status', hidden: true });
+      var openPage = E('a', {
+        class: 'btn', href: url, target: '_blank', rel: 'noopener noreferrer',
+        click: function () {
+          emailDraft(row.id);
+          setStep(1);
+        }
+      }, _('打开 Cloudflare 官方授权页'));
+      var steps = [_('邮箱验证'), _('粘贴链接'), _('确认注册')].map(function (label, index) {
+        return E('li', {}, [E('span', {'aria-hidden': 'true'}, String(index + 1)), label]);
+      });
+      function setStep(index) {
+        steps.forEach(function (item, i) {
+          item.setAttribute('aria-current', i === index ? 'step' : 'false');
+        });
+      }
+      setStep(resuming ? 1 : 0);
+      var emailPane = E('div', { class: 'imok-email-flow' }, [
+        E('ol', { class: 'imok-steps', 'aria-label': _('邮箱授权步骤') }, steps),
+        saved ? button(_('改用已保存的服务授权，免填链接'), function () {
+          method.value = 'saved';
+          switchMethod();
+        }) : '',
+        E('div', { class: 'imok-email-source' }, [
+          openPage,
+          E('small', {}, _('在新标签页完成邮箱验证，保留此页。'))
+        ]),
+        E('div', {class: 'imok-copy-help'}, [
+          E('strong', {}, _('验证成功后，复制「打开 WARP」的链接')),
+          E('p', {class: 'rp-help'}, _('如提示打开应用，先点「取消」。在成功页长按或右键点击打开 WARP 或 Cloudflare One 的按钮，选「复制链接」，再切回 imOK。'))
+        ]),
+        field(_('粘贴授权链接'), token,
+          _('仅供本次注册使用，请勿分享。邮箱验证码只填在 Cloudflare 页面。')),
+        linkError,
+        formatHint,
+        E('details', { class: 'imok-format-example' }, [
+          E('summary', {}, _('怎么判断复制对了？')),
+          E('p', {}, _('链接格式示例（请勿照填）')),
+          E('code', {translate: 'no'}, 'com.cloudflare.warp://example.cloudflareaccess.com/auth?token=…'),
+          E('p', {}, _('请复制整条链接，无需手动填写或拆出令牌。已有团队 JWT 也可直接粘贴。')),
+          supported && !saved
+            ? E('p', { class: 'rp-help' }, _('经常加设备？团队管理员可选「填写服务令牌」并勾选保存，以后同团队可直接授权。'))
+            : ''
+        ])
       ]);
+      function inputError() {
+        var value = token.value.trim();
+        if (!value) return _('请粘贴邮箱登录后的授权链接或团队 JWT');
+        if (/^\d{4,10}$/.test(value)) return _('验证码只填在 Cloudflare 页面。验证完成后，请复制成功页上的授权链接。');
+        if (/^https?:\/\//i.test(value)) return _('这是网页地址。请返回成功页，长按或右键复制打开应用的链接。');
+        if (/^com\.cloudflare\.warp:\/\//.test(value)) {
+          var expected = 'com.cloudflare.warp://' + row.organization + '.cloudflareaccess.com/auth?token=';
+          if (value.indexOf(expected) !== 0 || !value.slice(expected.length) || /[\s…]/.test(value))
+            return _('请从当前团队的成功页重新复制整条链接，示例不能用于注册。');
+        } else if (!/^[\w-]+\.[\w-]+\.[\w-]+$/.test(value))
+          return _('请复制完整的授权链接，或粘贴团队 JWT。');
+        return '';
+      }
+      token.addEventListener('focus', function () {
+        if (!token.value.trim()) setStep(1);
+      });
+      token.addEventListener('input', function () {
+        var problem = inputError();
+        var invalid = !!(problem && token.value.trim());
+        error.hidden = true;
+        token.setAttribute('aria-invalid', invalid ? 'true' : 'false');
+        linkError.hidden = !invalid;
+        if (invalid) modalError(linkError, Error(problem));
+        formatHint.hidden = !!problem;
+        formatHint.textContent = problem ? '' : _('已填入，提交后由 Cloudflare 核验。');
+        setStep(problem ? 1 : 2);
+      });
       var servicePane = E('div', {}, [
         E(
           'p',
@@ -2814,10 +2900,12 @@ return baseclass.extend({
       var savedPane = E(
         'p',
         { class: 'rp-help' },
-        _('路由器将使用本团队已保存的服务授权，为此设备申请独立身份。')
+        _('本团队已保存服务授权，无需填写链接。确认条款后即可为此设备申请独立身份。')
       );
       function clearCredentials() {
         token.value = '';
+        linkError.hidden = formatHint.hidden = true;
+        token.setAttribute('aria-invalid', 'false');
         clientId.value = '';
         secret.value = '';
       }
@@ -2826,21 +2914,26 @@ return baseclass.extend({
         servicePane.hidden = method.value !== 'service';
         savedPane.hidden = method.value !== 'saved';
       }
-      method.addEventListener('change', function () {
+      function switchMethod() {
         clearCredentials();
+        if (emailDraft() === row.id) emailDraft(null);
+        setStep(0);
         remember.checked = false;
         error.hidden = true;
         showMethod();
-      });
+      }
+      method.addEventListener('change', switchMethod);
       showMethod();
       var submit = button(
         _('注册独立客户端'),
         function () {
-          if (submit.disabled || !terms.reportValidity()) return;
+          if (submit.disabled) return;
           var payload = { id: row.id, accept_terms: true };
           if (method.value === 'email') {
-            if (!token.value.trim()) {
-              modalError(error, Error(_('请粘贴邮箱登录后的授权链接或团队 JWT')));
+            var problem = inputError();
+            if (problem) {
+              modalError(linkError, Error(problem));
+              token.setAttribute('aria-invalid', 'true');
               token.focus();
               return;
             }
@@ -2857,12 +2950,15 @@ return baseclass.extend({
                 : { client_id: clientId.value, client_secret: secret.value };
             payload.remember_service_auth = method.value === 'service' && remember.checked;
           }
+          if (!terms.reportValidity()) return;
           clearCredentials();
+          if (method.value === 'email') setStep(1);
           error.hidden = true;
           submit.disabled = true;
           method.disabled = true;
           request('register', payload)
             .then(function () {
+              if (emailDraft() === row.id) emailDraft(null);
               dismiss(submit);
               if (!root.isConnected) return;
               message('独立注册任务已提交，正在等待 Cloudflare 确认。');
@@ -2879,7 +2975,7 @@ return baseclass.extend({
         true
       );
       modal('授权 ' + row.name, [
-        supported ? field('授权方式', method) : '',
+        supported ? field(_('授权方式'), method) : '',
         emailPane,
         supported ? servicePane : '',
         supported ? savedPane : '',
@@ -2902,12 +2998,13 @@ return baseclass.extend({
         E(
           'p',
           { class: 'rp-help' },
-          'Cloudflare 将按团队的设备注册规则核验此次申请。若团队要求设备姿态或硬件密钥，第三方注册可能无法完成。'
+          _('团队要求设备姿态或硬件密钥时，第三方注册可能失败。')
         ),
         error,
         modalActions([
           button(_(_('取消')), function () {
             clearCredentials();
+            if (emailDraft() === row.id) emailDraft(null);
             ui.hideModal();
           }),
           submit
@@ -3087,16 +3184,27 @@ return baseclass.extend({
           output.placeholder = '已清除显示，请关闭后重新导出。';
         }
       }
+      var trial = mode === 'direct' && row.settings
+        ? E('select', {}, [
+            E('option', { value: '' }, _('使用已保存的端口') + ' · UDP ' + row.settings.port)
+          ].concat(clientPorts(row.protocol).filter(function (port) {
+            return port !== Number(row.settings.port);
+          }).map(function (port) {
+            return E('option', { value: String(port) }, _('仅本次试用') + ' · UDP ' + port);
+          })))
+        : null;
+      var trialSuffix = '';
       var reveal = button(
         mode === 'subscription' ? '确认显示私密订阅与二维码' : '确认显示私钥与二维码',
         function () {
           reveal.disabled = true;
-          request(mode === 'subscription' ? 'subscription_link' : 'export', {
-            id: row.id,
-            confirm: true
-          })
+          var payload = { id: row.id, confirm: true };
+          if (trial && trial.value) payload.trial_port = Number(trial.value);
+          request(mode === 'subscription' ? 'subscription_link' : 'export', payload)
             .then(function (v) {
               if (!currentModal(output) || document.hidden) return;
+              if (trial) trial.disabled = true;
+              trialSuffix = payload.trial_port ? '-udp-' + payload.trial_port : '';
               secret = v.uri;
               output.value = secret;
               var code = qrcode(0, 'M');
@@ -3143,7 +3251,7 @@ return baseclass.extend({
             href: url,
             download:
               (mode === 'subscription' ? 'imok-subscription-' : 'imok-client-') +
-              row.id.slice(0, 8) +
+              row.id.slice(0, 8) + trialSuffix +
               (wireguard ? '.conf' : '.txt')
           });
         document.body.appendChild(a);
@@ -3161,6 +3269,13 @@ return baseclass.extend({
             : '导入链接和二维码含此客户端私钥，请只交给对应设备。页面两分钟后清除显示；直接导入后，端口等参数变化需重新导入。';
       modal((mode === 'subscription' ? '私密订阅 · ' : '直接导入 · ') + row.name, [
         E('p', {}, instructions),
+        trial ? E('div', { class: 'imok-port-saved' }, [
+          E('span', {}, _('已保存端口')), E('strong', {}, 'UDP ' + row.settings.port)
+        ]) : '',
+        trial ? field(_('本次导出的 UDP 端口'), trial,
+          _('试用只影响本次导出，保留原设置和订阅。在同一手机、同一网络、同一出口下分别测速，两个配置请勿同时连接。')) : '',
+        trial ? E('p', { class: 'rp-help' },
+          _('先测原端口，再试 UDP 4500 或 500。若更快，可在「连接参数」保存该端口。')) : '',
         E(
           'p',
           { class: 'rp-help' },
@@ -3194,6 +3309,9 @@ return baseclass.extend({
           )
         );
       list.replaceChildren();
+      devicePicker.replaceChildren();
+      devicePicker.hidden = !data.clients.length || !!data.load_error;
+      addClient.classList.toggle('cbi-button-action', !data.clients.length);
       if (
         !data.clients.some(function (r) {
           return r.id === selected;
@@ -3232,6 +3350,9 @@ return baseclass.extend({
         return;
       }
       data.clients.forEach(function (row) {
+        var protocol = row.protocol === 'wireguard' ? 'WireGuard' : 'MASQUE';
+        devicePicker.appendChild(E('option', { value: row.id },
+          row.name + ' · ' + protocol + ' · ' + row.label));
         list.appendChild(
           E(
             'button',
@@ -3247,12 +3368,13 @@ return baseclass.extend({
             },
             [
               E('strong', {}, row.name),
-              E('span', {}, row.ipv4 || row.organization),
+              E('span', {}, protocol + ' · ' + (row.ipv4 || row.organization)),
               E('small', {}, row.label)
             ]
           )
         );
       });
+      devicePicker.value = selected;
       var row = data.clients.filter(function (r) {
           return r.id === selected;
         })[0],
@@ -3283,17 +3405,17 @@ return baseclass.extend({
         );
       var actions = [];
       if (!row.has_registration && ['draft', 'failed'].indexOf(row.state) >= 0) {
-        if (team === row.organization)
-          actions.push(
-            button(
-              _('授权并注册'),
-              function () {
-                registerClient(row);
-              },
-              true
-            )
+        if (team === row.organization) {
+          var enroll = button(
+            emailDraft() === row.id ? _('继续邮箱授权') : _('授权并注册'),
+            function () {
+              registerClient(row);
+            },
+            true
           );
-        else if (team)
+          enroll.setAttribute('data-client-enroll', '');
+          actions.push(enroll);
+        } else if (team)
           actions.push(
             E('p', { class: 'rp-help' }, _(_('此记录属于其他团队，请为当前团队新增客户端。')))
           );
@@ -3318,14 +3440,18 @@ return baseclass.extend({
         row.service_auth_saved === true
       )
         actions.push(
-          button('清除本机服务授权', function () {
+          button(_('清除本机服务授权'), function () {
             forgetServiceAuth(row);
           })
         );
       var state = E('span', { class: 'imok-client-state', 'data-state': row.state }, row.label),
-        summary = panel(row.name, '管理此设备的注册资料与出口；手机连接状态请在客户端查看。', [
+        summary = panel(row.name, row.has_registration ? '' : protocolLabel + ' · ' + row.organization, [
           state,
-          readOnly,
+          row.has_registration || !['draft', 'failed'].includes(row.state) ? '' : E('p', { class: 'rp-help' },
+            row.service_auth_saved && row.organization === team
+              ? _('本团队已保存服务授权，可在授权方式中选择，无需邮箱链接。')
+              : _('先完成授权和注册，再选择出口并导入手机。')),
+          row.has_registration ? readOnly : '',
           row.error ? E('p', { class: 'imok-client-error', role: 'alert' }, row.error) : '',
           E('div', { class: 'rp-backup-actions' }, actions),
           row.fingerprint
@@ -3546,7 +3672,7 @@ return baseclass.extend({
                 : E(
                     'p',
                     { class: 'rp-help' },
-                    'SNI：zt-masque.cloudflareclient.com · 拥塞控制：cubic · UDP 转发开启 · HTTP2 关闭'
+                    'SNI：zt-masque.cloudflareclient.com · 拥塞控制：' + cfg.cc + ' · UDP 转发开启 · HTTP2 关闭'
                   )
             ]
           ),
@@ -3684,7 +3810,11 @@ return baseclass.extend({
       detailRenderedFor = row.id;
       detail.replaceChildren(
         summary,
-        E('div', { class: 'imok-client-methods' }, [exitPanel, accessPanel]),
+        row.has_registration || !['draft', 'failed'].includes(row.state)
+          ? E('div', { class: 'imok-client-methods' }, [exitPanel, accessPanel])
+          : E('details', { class: 'imok-client-advanced' }, [
+              E('summary', {}, _('注册后的出口与接入方式')), exitPanel, accessPanel
+            ]),
         settingsPanel,
         danger
       );
@@ -3703,6 +3833,14 @@ return baseclass.extend({
           b.disabled = true;
         });
       }
+    }
+    var pendingId = emailDraft();
+    if (pendingId && data.clients.some(function (row) {
+      return row.id === pendingId && !row.has_registration && !row.busy &&
+        ['draft', 'failed'].indexOf(row.state) >= 0 && data.team && data.team.name === row.organization;
+    })) {
+      selected = pendingId;
+      message(_('已找回待授权设备。点击「继续邮箱授权」，粘贴成功页的授权链接。'));
     }
     draw();
     activeClientPoll = function () {

@@ -8,12 +8,15 @@ let timerSerial=0;const pendingTimers=new Map();
 function scheduleTimer(fn,ms){const id=++timerSerial;pendingTimers.set(id,{fn,ms});return id;}
 function cancelTimer(id){pendingTimers.delete(id);}
 const location={pathname:'',replace(url){replaced=url;}};
-const view=new Function('window','view','uci','fs','ui','network','rpc','L','setTimeout','clearTimeout',source)(
+const sharedModule=source.match(/require routepilot\.(page_shared_[a-f0-9]+) as pageShared/)[1];
+const sharedCode=fs.readFileSync(path.join(root,'htdocs/luci-static/resources/routepilot',sharedModule+'.js'),'utf8');
+const pageShared=new Function('baseclass',sharedCode)({extend:methods=>methods});
+const view=new Function('window','view','uci','fs','ui','network','rpc','L','setTimeout','clearTimeout','pageShared',source)(
  {location},{extend:x=>x},{load:()=>Promise.resolve()},
  {read(){return Promise.resolve('{}');},exec(file,args){calls.push(file.endsWith('routepilot')?args[0]:path.basename(file));if(file.endsWith('routepilot-runtime-status')||file.endsWith('routepilot-exits')||args&&args[0]==='warp-info')return new Promise(()=>{});return Promise.resolve({code:0,stdout:file.endsWith('routepilot-backup-list')?'{}':'[]'});}},
  {menu:{load:()=>Promise.resolve({})}},
  {getHostHints(){calls.push('hints');assert.ok(featuresReady);if(hangHints)return new Promise(()=>{});if(throwHints)throw new TypeError('optional hints failure');return Promise.resolve({host:'hint'});}},
- {declare:spec=>spec.object==='luci-rpc'&&spec.method==='getHostHints'?()=>{calls.push('hints');if(hangRPC)return new Promise(()=>{});if(throwHints)throw new TypeError('optional hints failure');return Promise.resolve({host:'hint'});}:()=>{}}, {url:p=>'/'+p,probeSystemFeatures(){calls.push('features');featuresReady=true;return Promise.resolve();}},scheduleTimer,cancelTimer
+ {declare:spec=>spec.object==='luci-rpc'&&spec.method==='getHostHints'?()=>{calls.push('hints');if(hangRPC)return new Promise(()=>{});if(throwHints)throw new TypeError('optional hints failure');return Promise.resolve({host:'hint'});}:()=>{}}, {url:p=>'/'+p,probeSystemFeatures(){calls.push('features');featuresReady=true;return Promise.resolve();}},scheduleTimer,cancelTimer,pageShared
 );
 (async()=>{
  for(const leaf of ['routepilot','overview','account','routing','devices','dns','workers','rules','backup']){
@@ -22,7 +25,8 @@ const view=new Function('window','view','uci','fs','ui','network','rpc','L','set
   assert.deepEqual(calls.slice().sort(),(['routepilot','overview','account'].includes(leaf)?['routepilot-runtime-status']:leaf==='devices'?['interfaces','hints']:leaf==='routing'?['interfaces','routepilot-runtime-status']:leaf==='workers'?['routepilot-backup-list']:[]).sort());
   assert.equal(replaced,'');
  }
- for(const [alias,section] of Object.entries({basic:'routing',advanced:'account',devices:'devices',dns:'dns',diagnostics:'dns',workers:'workers'})){
+ location.pathname='/admin/services/routepilot/diagnostics';await view.load();assert.equal(replaced,'/admin/services/routepilot/overview#imok-runtime-diagnostics');
+ for(const [alias,section] of Object.entries({basic:'routing',advanced:'account',devices:'devices',dns:'dns',workers:'workers'})){
   location.pathname='/admin/services/routepilot/'+alias;replaced='';await view.load();assert.equal(replaced,'/admin/services/routepilot/cloudflare/'+section);
  }
  throwHints=true;location.pathname='/admin/services/routepilot/cloudflare/devices';const data=await view.load();assert.equal(data[1],null);

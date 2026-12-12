@@ -237,13 +237,14 @@ class WarpTest(unittest.TestCase):
             ):
                 out = w.save_organization(stage(w.ORGANIZATION_INPUT))
             self.assertEqual(out["organization"], "new-team")
+            self.assertNotEqual(out["nonce"], "old-nonce")
             self.assertEqual(cfg["main"]["exit"], "unchanged")
             self.assertFalse(file.exists())
             self.assertEqual(
                 [c.args[0] for c in cmd.call_args_list],
                 [
                     ["uci", "set", "routepilot.main.organization=new-team"],
-                    ["uci", "set", "routepilot.main.apply_nonce=old-nonce"],
+                    ["uci", "set", "routepilot.main.apply_nonce=" + out["nonce"]],
                     ["uci", "commit", "routepilot"],
                 ],
             )

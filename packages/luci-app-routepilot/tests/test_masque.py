@@ -92,6 +92,7 @@ class MasqueTests(unittest.TestCase):
         out = config.compile_config(self.cfg, self.rules)
         self.assertIn("ip daddr @china4 return", out["nft"])
         self.assertEqual(out["dns"]["policies"][0]["china_domains"], ["baidu.com"])
+        self.assertEqual(out["dns"]["china_domains"], ["baidu.com"])
         for mode in ("gfw", "whitelist"):
             with self.subTest(mode=mode):
                 self.cfg["main"]["lan_mode"] = mode
@@ -215,6 +216,38 @@ class MasqueTests(unittest.TestCase):
             reply = upstream(query, {"block_aaaa": True})
             socket.assert_not_called()
         self.assertEqual(struct.unpack("!6H", reply[:12])[3], 0)
+
+
+    def test_shared_domains_deduplicated_across_multiple_device_policies(self):
+        import dns_runtime
+
+        (self.rules / "china_domains.txt").write_text("baidu.com\nqq.com\n")
+        self.cfg["policies"] = [
+            dict(
+                id=f"dev{i}",
+                enabled="1",
+                ip=f"10.77.50.{100 + i}",
+                mac=f"02:00:00:00:00:0{i}",
+                mode="gfw" if i % 2 else "bypass_cn",
+            )
+            for i in range(1, 5)
+        ]
+        out = config.compile_config(self.cfg, self.rules)
+        import service as routing_service
+
+        for policy in out["dns"]["policies"][1:]:
+            self.assertIs(out["dns"]["policies"][0]["china_domains"], policy["china_domains"])
+        with tempfile.TemporaryDirectory() as run_dir, patch.object(routing_service, "RUN", Path(run_dir)):
+            routing_service._write_dns_spec(out["dns"])
+            serialized = json.loads((Path(run_dir) / "dns.json").read_text())
+            for policy in serialized["policies"]:
+                self.assertNotIn("china_domains", policy)
+                self.assertNotIn("mode_domains", policy)
+            runtime = dns_runtime.DNSRuntime(serialized)
+        self.assertEqual(len(runtime.policies), 4)
+        for policy in runtime.policies[1:]:
+            self.assertIs(runtime.policies[0]["china_domains"], policy["china_domains"])
+        self.assertIs(runtime.policies[0]["mode_domains"], runtime.policies[2]["mode_domains"])
 
 
 if __name__ == "__main__":

@@ -1,0 +1,9 @@
+#!/usr/bin/python3
+"""Read-only IPv6 environment check; no arguments or settings mutations."""
+
+import sys
+
+sys.path.insert(0, "/usr/lib/routepilot")
+from ipv6_preflight import main
+
+main(sys.argv[1:])

@@ -1,6 +1,6 @@
-# 总览隔离预览
+# imOK 隔离预览
 
-运行真实候选 view 和 feedback 模块，使用合成数据、原生DOM及轻量 LuCI 表单适配器。所有 fs/uci/RPC 在内存中模拟，不代理路由器接口；HTTP服务仅监听127.0.0.1，拒绝POST。仅总览操作提供交互模拟，其余十一页用于结构和共享排版回归，不能代替真实LuCI表单验收。
+运行真实候选 view 和 feedback 模块，使用合成数据、原生DOM及轻量 LuCI 表单适配器。所有 fs/uci/RPC 在内存中模拟，不代理路由器接口；HTTP服务仅监听127.0.0.1，拒绝POST。覆盖 14 个页面。总览、客户端接入等流程提供模拟操作，其余页面可核对布局和字段，不能代替真实 LuCI 表单验收。
 
 从项目根目录运行：
 
@@ -9,6 +9,8 @@ python3 -B packages/luci-app-routepilot/tools/ui_preview/server.py
 ```
 
 访问 http://127.0.0.1:8767/cgi-bin/luci/admin/services/routepilot/overview 。场景选择器可查看连接、网站检测失败、关闭、等待应用、过期、空数据、异常连接、权限失败、读取中断、异常JSON和手动备用。开关只修改预览内存。
+
+打开 http://127.0.0.1:8767/cgi-bin/luci/admin/services/routepilot/clients?demo=authorize 可模拟误贴网址和粘贴示例。请勿填入真实凭据。预览不会向 Cloudflare 发起登录或注册。
 
 主题CSS需要预先放在 `.local/fixtures/argon-cascade.css`。本次已通过只读GET缓存实际Argon 2.2.9.4样式。缓存不入Git、不打包进插件，没有另行安装或分发字体。复现时应使用同一授权主题文件；服务不会自动访问生产设备取配置。
 

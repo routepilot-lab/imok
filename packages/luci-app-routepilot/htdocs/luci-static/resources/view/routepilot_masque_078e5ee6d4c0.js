@@ -7,18 +7,18 @@
 'require poll';
 'require rpc';
 'require dom';
-'require routepilot.feedback_3a581c5b4c6b as feedback';
-'require routepilot.page_workspace_660326c813b0 as pageWorkspace';
-'require routepilot.page_account_334137e9163f as pageAccount';
+'require routepilot.feedback_fac68dae763d as feedback';
+'require routepilot.page_workspace_f2e8943c1c40 as pageWorkspace';
+'require routepilot.page_account_a04ac587c5ce as pageAccount';
 'require routepilot.page_endpoint_691c764fb4bc as pageEndpoint';
-'require routepilot.page_routing_a051a736c281 as pageRouting';
-'require routepilot.page_dns_c5839ecc6c42 as pageDns';
-'require routepilot.page_workers_cb79890d326a as pageWorkers';
-'require routepilot.page_devices_b9598bb0ca64 as pageDevices';
-'require routepilot.page_overview_12a5df5ec5fc as pageOverview';
-'require routepilot.page_backup_0d3a260fdf9c as pageBackup';
+'require routepilot.page_routing_4ef8911acd07 as pageRouting';
+'require routepilot.page_dns_d7decf363b2e as pageDns';
+'require routepilot.page_workers_5af6b18cf735 as pageWorkers';
+'require routepilot.page_devices_a3fe8073975f as pageDevices';
+'require routepilot.page_overview_adc1dea46a71 as pageOverview';
+'require routepilot.page_backup_26566ae7b982 as pageBackup';
 'require routepilot.page_rules_288722c683fe as pageRules';
-'require routepilot.page_shared_04a787115574 as pageShared';
+'require routepilot.page_shared_2a60c2821a8d as pageShared';
 
 var callHostHints = rpc.declare({ object: 'luci-rpc', method: 'getHostHints', expect: { '': {} } });
 var commitConfig = rpc.declare({
@@ -49,20 +49,93 @@ function refreshMenuIndex() {
     })
     .catch(function () {});
 }
+function directoryFailure(code) {
+  var messages = {
+    timeout: _('读取账户出口超时，请重试；当前出口与配置未改动。'),
+    client_unavailable: _('读取失败，请重试；WARP 客户端暂未返回目录，当前出口与配置未改动。'),
+    format_changed: _('出口目录格式无法识别，请重试或检查插件更新；当前出口与配置未改动。')
+  };
+  code = Object.prototype.hasOwnProperty.call(messages, code) ? code : 'client_unavailable';
+  return {
+    available: false,
+    networks: [],
+    read_at: Date.now(),
+    error_code: code,
+    message: messages[code]
+  };
+}
 function readExitDirectory() {
-  return fs
-    .exec('/usr/libexec/routepilot-exits', [])
-    .then(function (r) {
-      if (r.code) throw Error('directory');
-      var v = JSON.parse(r.stdout);
-      if (!v.available || !Array.isArray(v.networks)) throw Error('directory');
-      v.read_at = Date.now();
-      v.last_success_at = v.read_at;
-      return v;
-    })
-    .catch(function () {
-      return { available: false, networks: [], read_at: Date.now() };
-    });
+  return new Promise(function (resolve) {
+    var settled = false;
+    function finish(value) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(value);
+    }
+    var timer = setTimeout(function () {
+      finish(directoryFailure('timeout'));
+    }, 19000);
+    Promise.resolve()
+      .then(function () {
+        return fs.exec('/usr/libexec/routepilot-exits', []);
+      })
+      .then(function (reply) {
+        if (settled) return;
+        if (!reply || reply.code) return finish(directoryFailure('client_unavailable'));
+        var value;
+        try {
+          value = JSON.parse(reply.stdout);
+        } catch (_) {
+          return finish(directoryFailure('format_changed'));
+        }
+        if (
+          !value ||
+          typeof value.available !== 'boolean' ||
+          !Array.isArray(value.networks) ||
+          value.networks.length > 1024 ||
+          (value.time != null && (typeof value.time !== 'number' || !Number.isFinite(value.time)))
+        )
+          return finish(directoryFailure('format_changed'));
+        if (!value.available) {
+          if (
+            value.networks.length ||
+            !['timeout', 'client_unavailable', 'format_changed'].includes(value.error_code)
+          )
+            return finish(directoryFailure('format_changed'));
+          return finish(directoryFailure(value.error_code));
+        }
+        var ids = new Set();
+        if (
+          !value.networks.every(function (network) {
+            if (
+              !network ||
+              typeof network.id !== 'string' ||
+              !/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(network.id) ||
+              typeof network.name !== 'string' ||
+              network.name.length > 1024 ||
+              (network.is_default != null && typeof network.is_default !== 'boolean') ||
+              ids.has(network.id.toLowerCase())
+            )
+              return false;
+            ids.add(network.id.toLowerCase());
+            return true;
+          })
+        )
+          return finish(directoryFailure('format_changed'));
+        var readAt = Date.now();
+        finish({
+          available: true,
+          networks: value.networks,
+          time: value.time,
+          read_at: readAt,
+          last_success_at: readAt
+        });
+      })
+      .catch(function () {
+        finish(directoryFailure('client_unavailable'));
+      });
+  });
 }
 function readRuntimeStatus() {
   return Promise.resolve()
@@ -100,27 +173,19 @@ function readHostHints() {
 }
 function readOverviewSnapshot() {
   var files = [];
-  return Promise.all(
-    [
-      ['status.json', 0],
-      ['connectivity.json', 2],
-      ['exit-observation.json', 13],
-      ['traffic.json', 14],
-      ['connection-events.json', 15]
-    ].map(function (item) {
-      return fs
-        .read('/var/run/routepilot/' + item[0])
-        .then(JSON.parse)
-        .catch(function () {
-          return null;
-        })
-        .then(function (value) {
-          files[item[1]] = value;
-        });
-    })
-  ).then(function () {
-    return files;
-  });
+  files[0] = 'status.json';
+  files[2] = 'connectivity.json';
+  files[13] = 'exit-observation.json';
+  files[14] = 'traffic.json';
+  files[15] = 'connection-events.json';
+  return pageShared.readRuntimeFiles(
+    files,
+    [0, 2, 13, 14, 15],
+    function (values) {
+      return values;
+    },
+    fs
+  );
 }
 function normalizedID(value) {
   return String(value || '').toLowerCase();
@@ -159,7 +224,7 @@ var legacyPages = {
   basic: 'routing',
   devices: 'devices',
   dns: 'dns',
-  diagnostics: 'dns',
+  diagnostics: 'overview',
   advanced: 'account',
   workers: 'workers'
 };
@@ -183,7 +248,7 @@ var ruleSections = {
     manage: '规则管理',
     custom: '自定义分流'
   };
-var imokStylesheet = 'routepilot/style_6897dcca1922.css';
+var imokStylesheet = 'routepilot/style_3d2aedfbe5ee.css';
 var refreshImokTheme;
 
 function syncImokTheme() {
@@ -288,15 +353,19 @@ return view.extend({
         (raw === 'cloudflare' && window.location.hash)) &&
       typeof window.location.replace === 'function'
     )
-      window.location.replace(L.url('admin/services/routepilot/cloudflare/' + leaf));
+      window.location.replace(
+        raw === 'diagnostics'
+          ? L.url('admin/services/routepilot/overview') + '#imok-runtime-diagnostics'
+          : L.url('admin/services/routepilot/cloudflare/' + leaf)
+      );
     if (leaf === 'runtime')
-      return L.require('routepilot.runtime_913be6f3bc6e').then(function (runtimeView) {
+      return L.require('routepilot.runtime_c3f9641e928a').then(function (runtimeView) {
         return runtimeView.load().then(function (runtimeData) {
           return { runtimeView: runtimeView, runtimeData: runtimeData };
         });
       });
     if (leaf === 'clients')
-      return L.require('routepilot.clients_660419270515').then(function (clientView) {
+      return L.require('routepilot.clients_0d64c4582070').then(function (clientView) {
         return clientView.load().then(function (clientData) {
           return { clientsView: clientView, clientsData: clientData };
         });
@@ -368,6 +437,7 @@ return view.extend({
       savedExitID,
       feedback,
       readExitDirectory,
+      directoryFailure,
       directoryLabel,
       ruleSectionNames,
       commitConfig,

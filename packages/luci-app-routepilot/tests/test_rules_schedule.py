@@ -73,6 +73,44 @@ class ScheduleTests(unittest.TestCase):
         self.main["update_nonce"] = "explicit"
         self.assertTrue(self.s.due(self.main, 1020))
 
+    def test_clock_rollback_preserves_candidate_until_manual_request(self):
+        self.main.update(update_hours="1")
+        self.s.start(self.main, "small", 10000)
+        self.s.finish(self.main, False, blocked=True, now=10001)
+        restarted = Schedule(self.rules, self.run)
+        self.assertEqual(restarted.plan(self.main, 5000)["next_due_at"], 0)
+        self.assertFalse(restarted.due(self.main, 5000))
+        self.main["update_nonce"] = "manual"
+        self.assertTrue(restarted.due(self.main, 5000))
+
+    def test_rollback_after_resolution_reschedules_once_even_after_restart(self):
+        self.main.update(update_hours="1")
+        self.s.resolve(now=10000)
+        self.assertTrue(self.s.due(self.main, 2800))
+        self.s.start(self.main, "corrected", 2800)
+        self.s.finish(self.main, True, now=2803)
+        restarted = Schedule(self.rules, self.run)
+        self.assertEqual(restarted.data["last_resolution_at"], 10000)
+        self.assertFalse(restarted.due(self.main, 2806))
+        self.assertEqual(restarted.plan(self.main, 2806)["next_due_at"], 6403)
+
+    def test_rollback_after_success_preserves_history_and_bounded_retries(self):
+        self.main.update(update_hours="1")
+        self.s.start(self.main, "previous", 9990)
+        self.s.finish(self.main, True, now=10000)
+        # Old installations have no separate scheduling anchor.
+        with self.s.edit():
+            self.s.data.pop("schedule_anchor_at", None)
+        now = 2800
+        for delay in (300, 1800, 7200, 3600):
+            self.assertTrue(self.s.due(self.main, now))
+            self.s.start(self.main, "retry", now)
+            self.s.finish(self.main, False, now=now + 1)
+            plan = Schedule(self.rules, self.run).plan(self.main, now + 3)
+            self.assertEqual(plan["last_success_at"], 10000)
+            self.assertEqual(plan["next_due_at"], now + delay)
+            now += delay
+
     def test_legacy_success_metadata_prevents_restart_redownload(self):
         self.rules.mkdir()
         (self.rules / "updated.json").write_text('{"time":1000}')

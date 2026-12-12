@@ -23,6 +23,7 @@ return baseclass.extend({
       savedExitID,
       feedback,
       readExitDirectory,
+      directoryFailure,
       directoryLabel,
       ruleSectionNames,
       commitConfig,
@@ -181,6 +182,59 @@ return baseclass.extend({
       });
       return selected;
     }
+    function checkIpv6BeforeSave(main, policies, savedMain) {
+      var defaultMode = main.ipv6_mode || 'block';
+      var requested =
+        main.scope === 'lan'
+          ? main.lan_mode !== 'direct' && defaultMode === 'proxy'
+          : policies.some(function (policy) {
+              var mode = policy.ipv6_mode;
+              if (!mode || mode === 'inherit') mode = defaultMode;
+              return policy.enabled === '1' && policy.mode !== 'direct' && mode === 'proxy';
+            });
+      if (!requested) return Promise.resolve();
+      function interfaces(value) {
+        var selected = value.lan_interfaces || [value.lan_interface || 'br-lan'];
+        if (typeof selected === 'string') selected = selected.trim().split(/\s+/);
+        return Array.isArray(selected) ? selected.slice().sort() : null;
+      }
+      var draftInterfaces = interfaces(main),
+        savedInterfaces = interfaces(savedMain);
+      if (
+        !draftInterfaces ||
+        !savedInterfaces ||
+        JSON.stringify(draftInterfaces) !== JSON.stringify(savedInterfaces)
+      )
+        return Promise.reject(Error(_('请先以 IPv6 阻断模式保存接管接口，再检查 IPv6 代理条件。')));
+      var failure = _('IPv6 代理条件未通过，设置尚未保存。请先运行「检查 IPv6 代理条件」。');
+      return fs
+        .exec('/usr/libexec/routepilot-ipv6-preflight', [])
+        .then(function (reply) {
+          if (reply.code) throw Error();
+          var proof = JSON.parse(reply.stdout),
+            required = ['forwarding', 'lan', 'offload', 'nat66'];
+          if (
+            !proof ||
+            !['ready', 'needs_setup'].includes(proof.state) ||
+            !Array.isArray(proof.checks) ||
+            !required.every(function (id) {
+              var checks = proof.checks.filter(function (check) {
+                return check && check.id === id;
+              });
+              return checks.length === 1 && checks[0].ok === true;
+            })
+          )
+            throw Error();
+        })
+        .catch(function () {
+          throw Error(failure);
+        });
+    }
+    function enabledPolicies(rows) {
+      return rows.filter(function (row) {
+        return row.enabled === '1';
+      }).length;
+    }
     function checkGuardBeforeSave(mainEdits, id, policyEdits) {
       var main = uci.get('routepilot', 'main') || {},
         policies = uci.sections('routepilot', 'policy');
@@ -192,7 +246,14 @@ return baseclass.extend({
         return row['.name'] === id ? Object.assign({}, row, policyEdits) : row;
       });
       if (id && !saved) draftPolicies.push(Object.assign({ '.name': id }, policyEdits));
-      var draft = guardSelections(Object.assign({}, main, mainEdits), draftPolicies);
+      var draftMain = Object.assign({}, main, mainEdits),
+        draft = guardSelections(draftMain, draftPolicies);
+      if (
+        draftMain.scope !== 'lan' &&
+        enabledPolicies(draftPolicies) > 8 &&
+        !(id && policyEdits && policyEdits.enabled === '0')
+      )
+        throw Error(_('最多同时启用 8 条设备策略，请先停用其他策略。'));
       var optingIn =
         policyEdits && policyEdits.egress_guard === '1' && (!saved || saved.egress_guard !== '1');
       var removalOnly =
@@ -200,9 +261,11 @@ return baseclass.extend({
         Array.from(draft).every(function (key) {
           return current.has(key);
         });
-      return optingIn || (draft.size && !removalOnly)
-        ? command('guard-preflight')
-        : Promise.resolve();
+      var protection =
+        optingIn || (draft.size && !removalOnly) ? command('guard-preflight') : Promise.resolve();
+      return protection.then(function () {
+        return checkIpv6BeforeSave(draftMain, draftPolicies, main);
+      });
     }
     function guardDraft(options, id, keys) {
       var draft = {};
@@ -455,8 +518,9 @@ return baseclass.extend({
       var age = Date.now() - Number(catalog.read_at),
         recent = catalog.available && age >= -5000 && age <= 60000;
       updateFirstSetup();
+      directoryStatus.hidden = page === 'overview' && !directoryPending && !catalog.error_code;
       directoryStatus.textContent = directoryPending
-        ? _('正在读取账户出口，请稍候（客户端查询最长约 8 秒）…')
+        ? _('正在读取账户出口，请稍候（最长约 18 秒）…')
         : catalog.available
           ? (!recent ? _('上次读取时间已失效，请刷新确认；') : '') +
             _('已读取 ') +
@@ -464,9 +528,7 @@ return baseclass.extend({
             _(' 个账户网络；未切换出口，也未验证连通性。')
           : !catalog.read_at
             ? _('尚未读取账户目录；可点击下方刷新按钮。')
-            : registeredHere
-              ? _('已注册，目录暂未就绪，请稍后刷新；当前出口与配置未改动。')
-              : _('读取失败，请重试；当前出口与配置未改动。若持续失败，请检查登录环境。');
+            : catalog.message || _('读取失败，请重试；当前出口与配置未改动。');
       var targets = catalog.networks.filter(function (n) {
         return !n.is_default;
       });
@@ -542,12 +604,12 @@ return baseclass.extend({
               return refreshDirectory();
             })
           : directoryPending;
-      directoryStatus.textContent = _('正在读取账户出口，请稍候（客户端查询最长约 8 秒）…');
+      directoryStatus.textContent = _('正在读取账户出口，请稍候（最长约 18 秒）…');
       var generation = directoryGeneration;
-      directoryPending = Promise.resolve()
+      var request = (directoryPending = Promise.resolve()
         .then(readExitDirectory)
-        .catch(function () {
-          return { available: false, networks: [], read_at: Date.now() };
+        .catch(function (error) {
+          return directoryFailure(error && error.error_code);
         })
         .then(function (next) {
           if (!isCurrentView() || generation !== directoryGeneration) return next;
@@ -558,11 +620,12 @@ return baseclass.extend({
           });
         })
         .finally(function () {
+          if (directoryPending !== request) return;
           directoryPending = null;
           renderDirectory();
           if (center && isCurrentView()) updateCenter();
-        });
-      updateWizard();
+        }));
+      renderDirectory();
       return directoryPending;
     }
     function updateExitChoices() {
@@ -629,10 +692,22 @@ return baseclass.extend({
     s = m.section(form.NamedSection, 'main', 'main', pageInfo[1]);
     var mainSection = s;
     checkMapBeforeSave(m, function () {
-      var draft = page === 'routing' ? guardDraft(centerFields.basic, 'main', ['scope']) : null;
-      return checkGuardBeforeSave(draft).then(function () {
-        if (page === 'dns') return dns.checkPreferences();
-      });
+      var draft =
+        page === 'routing'
+          ? guardDraft(centerFields.basic, 'main', [
+              'scope',
+              'lan_mode',
+              'ipv6_mode',
+              'lan_interfaces'
+            ])
+          : null;
+      if (page === 'routing' || page === 'devices') return checkGuardBeforeSave(draft);
+      if (page === 'dns') return dns.checkPreferences();
+      if (page === 'account' && organizationOption) {
+        var name = organizationOption.formvalue('main');
+        if (name != null && String(name).trim().toLowerCase() !== committedOrganization)
+          throw Error(_('请先单独保存组织名称，再应用协议设置。'));
+      }
     });
     function pageOption(tab) {
       var option = s.option.apply(s, Array.prototype.slice.call(arguments, 1));
@@ -752,11 +827,15 @@ return baseclass.extend({
       cancelExits,
       comparisonStatus,
       comparisonOverview,
-      directoryRows
+      directoryRows,
+      fs
     });
     var dnsFields = pageDns.configure({ pageOption, form, center });
+    var dnsDraft =
+      page === 'dns' && pageDns.rememberServerDraft(window, dnsFields, uci, isCurrentView);
     var dns = pageDns.create({
       ...dnsFields,
+      serverDraft: dnsDraft,
       base,
       command,
       feedback,
@@ -812,7 +891,10 @@ return baseclass.extend({
       ui,
       checkMapBeforeSave,
       checkGuardBeforeSave,
-      guardDraft
+      guardDraft,
+      ipv6ProxyStatus: function () {
+        return pageRouting.ipv6ProxyStatus(uci, configuredExit());
+      }
     });
     if (page === 'account') {
       var originalSectionRender = mainSection.render.bind(mainSection);
@@ -1401,13 +1483,23 @@ return baseclass.extend({
       }
     });
     var connectionRows = E('div'),
+      memoryRows = E('div'),
       connectionDirectory = E('div'),
-      connectionHistory = E('details', { class: 'rp-stat-details' }, [
-        E('summary', {}, _('连接记录与开关说明')),
-        connectionRows,
-        connectionDirectory,
-        E('p', { class: 'rp-help' }, _('开关立即生效，无需保存；不会提交尚未保存的其他设置。'))
-      ]);
+      connectionHistory = E(
+        'details',
+        {
+          class: 'rp-stat-details',
+          id: 'imok-runtime-diagnostics',
+          open: window.location.hash === '#imok-runtime-diagnostics' ? true : null
+        },
+        [
+          E('summary', {}, _('连接记录与开关说明')),
+          connectionRows,
+          connectionDirectory,
+          memoryRows,
+          E('p', { class: 'rp-help' }, _('开关立即生效，无需保存；不会提交尚未保存的其他设置。'))
+        ]
+      );
     var protectionRows = E('div', {}, E('p', { class: 'rp-help' }, _('本次启动尚无断网保护事件')));
     var protectionHistory = E('details', { class: 'rp-stat-details' }, [
       E('summary', {}, _('断网保护记录')),
@@ -1450,7 +1542,27 @@ return baseclass.extend({
       );
       historyKeys[key] = next;
     }
-    function updateConnectionHistory(data) {
+    function updateConnectionHistory(data, status) {
+      var causes = {
+        memory_recovery: _('持续内存压力触发 WARP 恢复'),
+        recovery_expired: _('原客户端恢复超时，重建专用线路'),
+        scheduled_rebuild: _('每日定时重建 WARP 客户端'),
+        client_exited: _('WARP 进程已退出'),
+        status_unknown: _('客户端返回的状态无法识别')
+      };
+      var observed = {
+        connecting: _('客户端正在连接'),
+        disconnected: _('客户端已断开'),
+        disconnecting: _('客户端正在断开'),
+        unavailable: _('客户端状态查询失败')
+      };
+      function memoryLine(sample) {
+        if (!sample || !Number.isFinite(sample.anon_kib) || !Number.isFinite(sample.available_kib))
+          return '';
+        return _('WARP 匿名内存 %s MiB，整机可用 %s MiB')
+          .replace('%s', Math.round(sample.anon_kib / 1024))
+          .replace('%s', Math.round(sample.available_kib / 1024));
+      }
       var rows =
         data && Array.isArray(data.events)
           ? data.events
@@ -1476,7 +1588,8 @@ return baseclass.extend({
         return (
           when(row.time) +
           ' · ' +
-          label +
+          [label, causes[row.cause], observed[row.initial_status], memoryLine(row.warp_memory)]
+            .filter(Boolean).join(' · ') +
           (row.fallback === 'blocked'
             ? _(' · 断网保护已阻断外网')
             : row.fallback === 'direct'
@@ -1488,6 +1601,15 @@ return baseclass.extend({
       });
       if (!lines.length) lines.push(_('尚无连接变化记录'));
       renderHistory('connection', connectionRows, lines);
+      var samples = (data && Array.isArray(data.memory) ? data.memory : []).slice(-3);
+      var recent = status && status.warp_memory;
+      if (recent && !samples.some(function (s) {
+        return s && s.pid === recent.pid && s.sampled_at === recent.sampled_at;
+      })) samples.push(recent);
+      renderHistory('memory', memoryRows, samples.reverse().flatMap(function (sample) {
+        var label = memoryLine(sample);
+        return label ? [when(sample.sampled_at) + ' · ' + label] : [];
+      }));
       if (page !== 'overview') return;
       var records = data && Array.isArray(data.protection) ? data.protection : [];
       var protectionLines = records
@@ -1535,6 +1657,7 @@ return baseclass.extend({
       },
       preparingToLogin
     });
+    if (page === 'overview') overview.nodes.appendChild(directoryStatus);
     var rules = pageRules.create({
       base,
       command,
@@ -1678,6 +1801,8 @@ return baseclass.extend({
       rulesTime.textContent = _('最后成功更新：') + when(v.last_success_at);
       showCounts(rulesCounts, v.counts);
       if (pendingUpdate && v.request_id === pendingUpdate.nonce) {
+        pendingUpdate.started = Date.now();
+        pendingUpdate.timedOut = false;
         pendingUpdate.box.replaceChildren(
           E('p', {}, rulesProgress.textContent),
           E('p', {}, rulesTime.textContent)
@@ -1687,6 +1812,25 @@ return baseclass.extend({
         pendingUpdate.box.appendChild(counts);
         if (['success', 'failed', 'blocked', 'unknown'].indexOf(v.state) >= 0) pendingUpdate = null;
       }
+    }
+    function checkUpdateReceipt() {
+      var request = pendingUpdate;
+      if (!request || request.timedOut || Date.now() - request.started < 45000) return;
+      request.timedOut = true;
+      request.box.replaceChildren(
+        E('p', { role: 'status' }, _('尚未确认后台是否接收本次更新。可重新读取状态或关闭窗口。')),
+        E(
+          'button',
+          {
+            class: 'btn',
+            click: function () {
+              if (!isCurrentView() || pendingUpdate !== request) return;
+              return readRuntimeFiles();
+            }
+          },
+          _('重新读取实际状态')
+        )
+      );
     }
     function submitSettings(update) {
       if (saveInFlight) return saveInFlight;
@@ -1700,20 +1844,19 @@ return baseclass.extend({
       }
       if (update && feedback.updateRunning(lastRule, Date.now())) {
         var b = E('div', {}, lastRule.phase);
-        pendingUpdate = { nonce: lastRule.request_id, box: b };
+        pendingUpdate = { nonce: lastRule.request_id, box: b, started: Date.now() };
         showImokModal(_('规则正在更新'), [
           b,
           E('button', { class: 'btn', click: ui.hideModal }, _('关闭'))
         ]);
         return Promise.resolve();
       }
-      var nonce = String(Date.now()),
+      var nonce = requestID(),
         box = E('div', {}, E('p', {}, _('正在检查本插件配置…')));
       function setNonce() {
         uci.set('routepilot', 'main', update ? 'update_nonce' : 'apply_nonce', nonce);
       }
-      pendingApply = update ? null : { nonce: nonce, box: box, started: Date.now(), update: false };
-      if (update) pendingUpdate = { nonce: nonce, box: box };
+
       showImokModal(update ? _('规则更新进度') : _('应用配置'), [
         box,
         E(
@@ -1729,7 +1872,7 @@ return baseclass.extend({
       ]);
       saveInFlight = Promise.resolve()
         .then(function () {
-          return update ? checkGuardBeforeSave().then(setNonce) : m.save(setNonce, true);
+          return update ? setNonce() : m.save(setNonce, true);
         })
         .then(function () {
           return uci.save();
@@ -1738,6 +1881,8 @@ return baseclass.extend({
           return commitConfig('routepilot');
         })
         .then(function () {
+          if (update) pendingUpdate = { nonce: nonce, box: box, started: Date.now() };
+          else pendingApply = { nonce: nonce, box: box, started: Date.now() };
           committedOrganization = uci.get('routepilot', 'main', 'organization') || '';
           savedSetup = wizardConfig();
           updateFirstSetup();
@@ -1754,7 +1899,10 @@ return baseclass.extend({
           box.textContent = update
             ? _('请求已提交，等待后台开始更新…')
             : _('配置已提交，正在等待实际应用结果…');
-          if (!update && page === 'dns') dns.clearDraft();
+          if (!update && page === 'dns') {
+            dns.clearDraft();
+            if (dnsDraft) dnsDraft.committed();
+          }
           return { nonce: nonce };
         })
         .catch(function (e) {
@@ -1770,8 +1918,6 @@ return baseclass.extend({
             reason,
             _('请核对当前状态，再重试。')
           ].join(' ');
-          pendingApply = null;
-          pendingUpdate = null;
           if (center && wizardActions.org) failWizardStep('org');
           return false;
         })
@@ -1832,7 +1978,7 @@ return baseclass.extend({
       if (!feedback.diagnosticValid(files[2])) files[2] = null;
       if (!feedback.dnsTestValid(files[5])) files[5] = null;
       var hasDirectory = page === 'workers';
-      if (files[15]) updateConnectionHistory(files[15]);
+      if (files[15]) updateConnectionHistory(files[15], files[0]);
       if (hasDirectory) workers.updateDirectory(files[16]);
       wizardStatus = files[0];
       wizardTest = files[2];
@@ -1871,6 +2017,21 @@ return baseclass.extend({
           ? deviceStatus.device_wait_message ||
             (deviceStatus.state === 'waiting_devices' ? deviceStatus.message : '')
           : '';
+        var summary = feedback.overviewSummary(
+          { enabled: switchEnabled, nonce: wizardConfig().nonce },
+          deviceStatus,
+          null,
+          Date.now()
+        );
+        var warning = {
+          ipv6: _('IPv6 代理未就绪，IPv6 保持保护性阻断'),
+          ipv6_unknown: _('IPv6 保护状态未确认'),
+          apply: _('新设备策略待应用'),
+          stopping: _('关闭接管待确认'),
+          stop_failed: _('关闭未完成'),
+          stale: _('运行状态未知')
+        };
+        leaseMessage = [warning[summary.reason], leaseMessage].filter(Boolean).join(' · ');
         deviceLeaseHint.textContent = leaseMessage;
         deviceLeaseHint.hidden = !leaseMessage;
       }
@@ -1897,12 +2058,9 @@ return baseclass.extend({
         } else if (fresh && v.state === 'error' && v.attempted_nonce === switchPending.nonce) {
           confirmation = (switchEnabled ? _('开启失败：') : _('关闭失败：')) + v.message;
         } else if (Date.now() - switchPending.started > 45000) {
-          if (!switchEnabled || Date.now() - switchPending.started > 120000)
-            confirmation = _('尚未收到切换确认，请查看实际运行状态。');
-          else {
-            switchText.textContent = _('线路仍在启动，页面会继续更新连接结果。');
-            powerButton.disabled = false;
-          }
+          switchText.textContent = _('尚未收到切换确认，正在重新读取运行状态。');
+          powerButton.disabled = false;
+          if (Date.now() - switchPending.started > 120000) confirmation = switchText.textContent;
         }
         if (confirmation) {
           switchText.textContent = confirmation;
@@ -1941,23 +2099,39 @@ return baseclass.extend({
         }
         if (pendingApply) {
           var p = pendingApply;
-          if (
+          if (fresh && v.rejected_nonce === p.nonce) {
+            p.box.textContent = _('应用失败：') + v.message;
+            pendingApply = null;
+          } else if (
             fresh &&
             v.applied_nonce === p.nonce &&
             ['running', 'disabled', 'preparing', 'waiting_devices'].indexOf(v.state) >= 0
           ) {
+            var applied = feedback.overviewSummary(
+              { enabled: switchEnabled, nonce: p.nonce },
+              v,
+              null,
+              Date.now()
+            );
+            var detail = {
+              ipv6: _('IPv6 代理未就绪，IPv6 保持保护性阻断'),
+              ipv6_unknown: _('IPv6 保护状态未确认'),
+              pending_devices: _('部分设备待核对地址'),
+              guard: _('受保护设备等待放行'),
+              unknown_tunnel: _('客户端连接状态待确认')
+            }[applied.reason];
             p.box.textContent =
               v.state === 'waiting_devices'
                 ? v.message
-                : p.update
-                  ? _('配置已应用，等待规则更新反馈…')
+                : detail
+                  ? _('后台已应用本次配置') + ' · ' + detail
                   : _('已应用成功：') + status.textContent;
-            if (['routing', 'devices'].includes(page) && setupStage === 'power')
+            if (!detail && ['routing', 'devices'].includes(page) && setupStage === 'power')
               p.box.replaceChildren(
                 E('p', {}, setupHint),
                 E('a', { class: 'btn', href: base + '/overview#imok-power' }, _('前往总览'))
               );
-            else if (page === 'routing' && setupReason === 'devices')
+            else if (!detail && page === 'routing' && setupReason === 'devices')
               p.box.replaceChildren(
                 E('p', {}, _('出口与按设备接管已保存。请先到「设备」启用至少一台需要代理的设备。')),
                 E('a', { class: 'btn', href: base + '/cloudflare/devices' }, _('前往设备'))
@@ -1966,18 +2140,40 @@ return baseclass.extend({
           } else if (fresh && v.state === 'error' && v.attempted_nonce === p.nonce) {
             p.box.textContent = _('应用失败：') + v.message;
             pendingApply = null;
-            pendingUpdate = null;
-          } else if (Date.now() - p.started > 45000) {
-            p.box.textContent = _('已提交，但尚未收到应用确认。请检查页面顶部的实际运行状态。');
-            pendingApply = null;
           }
         }
       } else status.textContent = _('尚无运行状态，未能确认服务是否生效。');
+      if (pendingApply && Date.now() - pendingApply.started > 45000) {
+        var unknown = pendingApply;
+        pendingApply = null;
+        unknown.box.replaceChildren(
+          E('p', {}, _('配置已提交，实际应用结果未知。')),
+          E(
+            'button',
+            {
+              class: 'btn',
+              click: function () {
+                if (!isCurrentView() || pendingApply) return;
+                if (uci.get('routepilot', 'main', 'apply_nonce') !== unknown.nonce) {
+                  unknown.box.textContent = _('已有较新的配置提交，请核对新版本的应用结果。');
+                  return;
+                }
+                unknown.started = Date.now();
+                pendingApply = unknown;
+                unknown.box.textContent = _('正在重新读取运行状态…');
+                return readRuntimeFiles();
+              }
+            },
+            _('重新读取实际状态')
+          )
+        );
+      }
       if (ruleSection === 'overview' && files[1]) updateFeedback(files[1]);
       else
         rulesProgress.textContent = _(
           '尚无更新记录；点击“规则与更新 → 立即更新规则”查看完整反馈。'
         );
+      checkUpdateReceipt();
       var t = files[2];
       if (t) {
         var detecting = feedback.diagnosticRunning(t, Date.now()),
@@ -2031,7 +2227,9 @@ return baseclass.extend({
       if (page === 'endpoint') return endpoint.poll();
       if (ruleDataPage) return rules.read(false);
     }
+    var snapshotSequence = 0;
     function readRuntimeFiles() {
+      var sequence = ++snapshotSequence;
       var slots = runtimeSlots;
       if (
         page === 'overview' &&
@@ -2041,7 +2239,14 @@ return baseclass.extend({
         preparedSnapshotRead = true;
         slots = slots.concat(23);
       }
-      return pageShared.readRuntimeFiles(runtimeFiles, slots, applyRuntimeFiles, fs);
+      return pageShared.readRuntimeFiles(
+        runtimeFiles,
+        slots,
+        function (files) {
+          if (sequence === snapshotSequence && isCurrentView()) return applyRuntimeFiles(files);
+        },
+        fs
+      );
     }
     var initialOverviewAt = 0,
       initialOverviewRead =
@@ -2252,6 +2457,25 @@ return baseclass.extend({
       var st = wizardStatus,
         fresh = feedback.fresh(st, Date.now()),
         running = fresh && st && st.state === 'running';
+      var saved = wizardConfig();
+      var lineSummary = feedback.overviewSummary(
+        { enabled: uci.get('routepilot', 'main', 'enabled') === '1', nonce: saved.nonce },
+        st,
+        null,
+        Date.now()
+      );
+      var lineLabels = {
+        preparing: _('已保存，登录准备中'),
+        disabled: _('已保存，待开启'),
+        starting: _('开启待确认'),
+        stopping: _('关闭待确认'),
+        stop_failed: _('关闭失败'),
+        apply: _('旧配置运行中，新配置待应用'),
+        ipv6: _('部分生效 · IPv6 保护性阻断'),
+        ipv6_unknown: _('IPv6 保护待确认'),
+        pending_devices: _('部分设备待核对地址'),
+        guard: _('设备保护待放行')
+      };
       centerState.textContent = running
         ? (st.backend === 'worker' ? _('当前使用 Workers 备用') : _('当前使用 WARP 主线路')) +
           ' · ' +
@@ -2272,10 +2496,21 @@ return baseclass.extend({
           : st && st.state === 'disabled'
             ? _('○ 已关闭')
             : preparedRuntimeMessage(st) || (st && st.message) || _('○ 尚无运行状态');
-      centerState.className = running ? 'rp-center-ok' : 'rp-help';
+      var attention =
+        ['partial', 'unavailable'].includes(lineSummary.state) ||
+        ['stopping', 'starting', 'stale'].includes(lineSummary.reason);
+      if (attention && lineLabels[lineSummary.reason]) {
+        var observed = running ? centerState.textContent : fresh && preparedRuntimeMessage(st);
+        centerState.textContent =
+          lineLabels[lineSummary.reason] + (observed ? ' · ' + observed : '');
+      }
+      centerState.className = running && !attention ? 'rp-center-ok' : 'rp-help';
       var summary = centerState.parentNode && centerState.parentNode.parentNode;
       if (summary && summary.setAttribute)
-        summary.setAttribute('data-tone', running ? 'success' : fresh ? 'info' : 'warning');
+        summary.setAttribute(
+          'data-tone',
+          attention ? 'warning' : running ? 'success' : fresh ? 'info' : 'warning'
+        );
       var valid = observationCurrent(exitObservation, st);
       centerCountry.textContent = valid
         ? _('本次观测出口地区：') +
@@ -2287,9 +2522,10 @@ return baseclass.extend({
           ? _('○ 地区观测已过期或线路改变，可重新检测')
           : _('○ 出口地区尚未检测');
       var cfg = workers.authorization();
-      centerWarpAuth.textContent =
-        catalog.available || registeredHere || (running && st.backend !== 'worker')
-          ? _('✓ WARP 已注册')
+      centerWarpAuth.textContent = registeredHere
+        ? _('✓ 本次 WARP 注册成功')
+        : setupRuntime?.registration_files_present
+          ? _('本机有 WARP 注册记录')
           : catalog.skipped
             ? _('○ 本页未读取 WARP 注册状态')
             : _('○ WARP 注册待确认');
@@ -2313,11 +2549,18 @@ return baseclass.extend({
           : _('尚未读取到主线路协议信息；新安装先完成本组登录。');
       var labels = {
         advanced: catalog.available ? _('账户可读取') : _('账户待确认'),
-        basic: running ? _('已生效') : _('待确认'),
+        basic:
+          lineLabels[lineSummary.reason] ||
+          (running && st.applied_nonce && st.applied_nonce === saved.nonce
+            ? _('已生效')
+            : _('待确认')),
         devices:
           uci.get('routepilot', 'main', 'scope') === 'lan'
-            ? _('当前接管范围为「局域网」，此处策略仅在切换到「按设备选择」后生效。')
-            : _('逐台选择分流模式，启用的设备共用所选代理出口。'),
+            ? _('已保存范围为「局域网」。该范围生效期间逐设备策略暂停，切回按设备选择后恢复。')
+            : _('已启用 %s/8 条设备策略。').replace(
+                '%s',
+                String(enabledPolicies(uci.sections('routepilot', 'policy')))
+              ) + _('逐台选择分流模式，启用的设备共用所选代理出口。'),
         dns: dns.running(st) ? _('DNS 运行中') : _('DNS 待确认'),
         workers:
           running && st.backend === 'worker'
@@ -2480,7 +2723,11 @@ return baseclass.extend({
       if (['account', 'routing', 'devices', 'endpoint'].includes(page)) groups.push(setupGuide);
       if (pageGroup === 'advanced')
         groups.push(
-          pageAccount.render(centerGroup, panel, protocol, warpInfo, centerRefresh, guide),
+          pageAccount.render(
+            centerGroup, panel, protocol, warpInfo, centerRefresh, guide,
+            node.querySelector('[id="cbi-routepilot-main-warp_memory_recovery"]'),
+            node.querySelector('[id="cbi-routepilot-main-warp_daily_rebuild"]')
+          ),
           protocolComparison.render(panel)
         );
       if (pageGroup === 'endpoint')
@@ -2503,7 +2750,8 @@ return baseclass.extend({
             dns.cacheCard,
             dns.testCard,
             dns.renderBootstrap(selectFields),
-            dns.renderLanCandidates()
+            dns.renderLanCandidates(),
+            dnsDraft && dnsDraft.panel
           )
         );
       if (pageGroup === 'workers') groups.push(workers.render(centerGroup));

@@ -131,6 +131,8 @@ def probe(key, backend):
         first_failure = result
         retry = args.copy()
         retry[retry.index("--max-time") + 1] = "6"
+        if route == "direct" and code == 28:
+            retry[retry.index("--connect-timeout") + 1] = "6"
         _, result = attempt(retry)
         if result["state"] == "ok":
             result["message"] = "重试后可连接"

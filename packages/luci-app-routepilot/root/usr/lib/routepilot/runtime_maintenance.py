@@ -5,6 +5,7 @@ private. No route, DNS, UCI, registration, or Cloudflare API is changed here.
 """
 
 from contextlib import contextmanager
+from datetime import datetime
 import fcntl
 import ctypes
 import hashlib
@@ -310,7 +311,9 @@ def check(*, scheduled=False):
         cache = PRIVATE / "Packages.download"
         try:
             try:
-                catalog = download("dists/bookworm/main/binary-arm64/Packages", cache, 8 * 1024 * 1024)
+                catalog = download(
+                    "dists/bookworm/main/binary-arm64/Packages", cache, 8 * 1024 * 1024
+                )
             except ControlError:
                 raise ControlError("未能读取 Cloudflare 官方版本目录") from None
             value = candidate(catalog.decode())
@@ -361,13 +364,20 @@ def identity(root):
     return h.hexdigest()
 
 
-def fingerprint(root, exclude_mounts=True):
+def fingerprint(root, exclude_mounts=True, *, owners=None):
     if root.is_symlink():
         raise ControlError("运行环境或身份根目录为符号链接，未继续操作")
     h = hashlib.sha256()
     if not root.exists():
         return "missing"
-    for folder, dirs, files in os.walk(root, followlinks=False):
+
+    def walk_error(error):
+        raise error
+
+    if owners is not None:
+        info = root.lstat()
+        owners.update(json.dumps([info.st_mode, info.st_uid, info.st_gid]).encode() + b"\0")
+    for folder, dirs, files in os.walk(root, followlinks=False, onerror=walk_error):
         rel = Path(folder).relative_to(root)
         if exclude_mounts and rel == Path("."):
             dirs[:] = [d for d in dirs if d not in OMIT]
@@ -375,6 +385,10 @@ def fingerprint(root, exclude_mounts=True):
         for name in sorted(dirs + files):
             p = Path(folder) / name
             s = p.lstat()
+            if owners is not None:
+                owners.update(
+                    json.dumps([str(p.relative_to(root)), s.st_uid, s.st_gid]).encode() + b"\0"
+                )
             h.update(
                 json.dumps(
                     [
@@ -398,7 +412,15 @@ def fingerprint(root, exclude_mounts=True):
     return h.hexdigest()
 
 
-def context():
+def upgrade_source(root):
+    if not root.is_dir() or root.is_symlink():
+        raise ControlError("现用 WARP 环境缺失或目录类型异常，未开始替换")
+    owners = hashlib.sha256()
+    content = fingerprint(root, owners=owners)
+    return content, owners.hexdigest()
+
+
+def context(*, upgrading=False):
     p = BASE / "runtime"
     # Full identities/configs are never returned to RPC.
     cfg = read_config()["main"]
@@ -406,13 +428,55 @@ def context():
         boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
     except OSError:
         boot = "unavailable"
-    return hashlib.sha256(
-        boot.encode()
-        + json.dumps(cfg, sort_keys=True).encode()
-        + identity(p).encode()
-        + json.dumps(package_info(p), sort_keys=True).encode()
-        + str(p.stat().st_ino if p.exists() else 0).encode()
-    ).hexdigest()
+    info = package_info(p, probe=False)
+    if info and not info["package_managed"]:
+        # A timed-out --version probe must not make an unchanged package look different.
+        # Bind legacy packages to the installed client bytes, without running it.
+        info = {**info, "cli_hash": file_hash(p / "usr/bin/warp-cli")}
+    options = {key: value for key, value in cfg.items() if not key.startswith(".")}
+    try:
+        entry = p.lstat()
+    except FileNotFoundError:
+        entry = None
+    location = None
+    if entry is not None:
+        if upgrading:
+            if not stat.S_ISDIR(entry.st_mode):
+                raise ControlError("现用 WARP 路径不是普通目录，未继续升级")
+            # Live tree contents are bound by the background transaction. A
+            # filesystem inode is not a durable identifier for that content.
+            location = [entry.st_mode, entry.st_uid, entry.st_gid]
+        else:
+            location = [entry.st_dev, entry.st_ino]
+    values = {
+        "boot": boot,
+        "settings": options,
+        "identity": identity(p),
+        "package": info,
+        "directory": location,
+    }
+    return {
+        name: hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+        for name, value in values.items()
+    }
+
+
+def verify_context(expected, actual=None):
+    if actual is None:
+        actual = context()
+    if expected == actual:
+        return
+    labels = {
+        "boot": "路由器启动记录",
+        "settings": "imOK 主配置",
+        "identity": "WARP 账户文件或机器标识",
+        "package": "现用 WARP 软件包",
+        "directory": "现用环境目录",
+    }
+    if not isinstance(expected, dict) or expected.keys() != actual.keys():
+        raise ControlError("维护记录版本已变化，请重新确认升级或安装")
+    changed = "、".join(label for key, label in labels.items() if expected[key] != actual[key])
+    raise ControlError(changed + "已变化，请重新核对并确认；未替换现用环境")
 
 
 def mount_points():
@@ -473,6 +537,26 @@ def backups():
                 {"id": p.name, "version": d.get("version"), "created_at": d.get("created_at")}
             )
     return sorted(result, key=lambda r: r["created_at"], reverse=True)
+
+
+def pinned_backup():
+    return document(PRIVATE / "backup-pin.json", {}).get("id", "")
+
+
+def expiring_backups(rows, keep):
+    pinned = pinned_backup()
+    return [row for row in rows[keep:] if row["id"] != pinned]
+
+
+def set_backup_pin(backup_id, expected):
+    with job_lock():
+        ensure_no_active_job()
+        if recovery_required() or pinned_backup() != expected:
+            raise ControlError("恢复状态或固定副本已变化，请刷新后重试")
+        if backup_id != "" and not any(b["id"] == backup_id for b in backups()):
+            raise ControlError("所选恢复副本不可用")
+        save(PRIVATE / "backup-pin.json", {"id": backup_id})
+        return {"saved": True, "pinned_backup": backup_id}
 
 
 def registration_files_present(root):
@@ -547,6 +631,7 @@ def status():
         ),
         "latest_version": remote["version"] if remote else None,
         "backups": backups(),
+        "pinned_backup": pinned_backup(),
         "job": j,
         "recovery_required": recovery_required(),
         "next_check_at": c.get("last_attempt_at", 0) + s["hours"] * 3600
@@ -635,11 +720,11 @@ def make_plan(payload, *, expected_context=None):
         "id": uuid.uuid4().hex,
         "operation": action,
         "created_at": time.time(),
-        "context": context(),
+        "context": context(upgrading=action == "upgrade"),
         "old_version": info["version"] if info else None,
     }
-    if expected_context is not None and p["context"] != expected_context:
-        raise ControlError("准备期间账户或配置已变化，请重新确认安装；未提交现用环境")
+    if expected_context is not None:
+        verify_context(expected_context, p["context"])
     need = 512 * 1024 * 1024
     if action == "online-install":
         if (BASE / "runtime").exists() or (BASE / "runtime").is_symlink():
@@ -691,7 +776,14 @@ def make_plan(payload, *, expected_context=None):
         raise ControlError(
             "可用存储不足，需要至少 %.0f MB；请先释放空间，未删除任何恢复副本" % (need / 1048576)
         )
+    p["free_bytes"] = free
     p["required_bytes"] = need
+    if action in ("upgrade", "rollback"):
+        # A successful swap adds the current runtime to the front of this list.
+        rows = backups()
+        p["expiring_backups"] = expiring_backups(rows, 1 if (BASE / "runtime").exists() else 2)
+        p["retained_backups"] = [b for b in rows if b not in p["expiring_backups"]]
+        p["pinned_backup"] = pinned_backup()
     save(PRIVATE / "plan.json", p)
     return {k: v for k, v in p.items() if k not in ("context", "candidate", "sha256")}
 
@@ -865,16 +957,197 @@ def test_runtime(root, version=None):
     return info
 
 
-def upgrade_copy(root, plan):
-    progress("正在读取官方软件源并验证签名；不会启动隧道", phase="verify_sources")
-    keyfile = PRIVATE / "key.download"
+def prefetch_upgrade():
+    with job_lock():
+        state = status()
+        if not supported() or not state["update_available"] or recovery_required():
+            raise ControlError("请先检查可升级版本并核对维护状态")
+        source = BASE / "runtime"
+        if "VERSION_CODENAME=bookworm" not in (source / "usr/lib/os-release").read_text():
+            raise ControlError("此环境不支持 Debian 12 ARM64 更新包")
+        ident = uuid.uuid4().hex
+        stage = BASE / (".runtime-stage-" + ident)
+        if shutil.disk_usage(BASE).free < estimate(source / "usr") + MAX_UPLOAD:
+            raise ControlError("可用空间不足，未开始预下载")
+        directory(stage)
+        try:
+            # Only distro tools, library links and the installed package database are
+            # needed to resolve dependencies. Never copy the live WARP profile.
+            for name in ("usr", "bin", "sbin", "lib", "lib64", "etc/alternatives"):
+                path = source / name
+                target = stage / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if path.is_symlink():
+                    target.symlink_to(os.readlink(path))
+                elif path.is_dir():
+                    shutil.copytree(path, target, symlinks=True)
+            for name in ("var/lib/dpkg/status", "etc/passwd", "etc/group", "etc/nsswitch.conf"):
+                path = source / name
+                if path.is_file() and not path.is_symlink():
+                    internal(stage, name, path.read_text())
+            for name in ("dev", "tmp", "var/log/apt", "var/cache/apt/archives/partial"):
+                (stage / name).mkdir(parents=True, exist_ok=True)
+            (stage / "tmp").chmod(0o1777)
+            upgrade_copy(
+                stage,
+                {"version": state["latest_version"], "candidate": state["check"]["candidate"]},
+                download_only=True,
+            )
+            progress(
+                "更新包、依赖及已核验的软件源目录已就绪，点击「备份并升级」后安装",
+                "success",
+                phase="complete",
+            )
+        finally:
+            shutil.rmtree(stage)
+
+
+UPGRADE_INDEX_TTL = 24 * 3600
+UPGRADE_ORIGINS = (
+    "https://deb.debian.org",
+    bootstrap.DEBIAN_APT_MIRROR,
+    bootstrap.DEBIAN_APT_BACKUP,
+)
+
+
+def index_expiry(lists, checked_at):
+    expires = checked_at + UPGRADE_INDEX_TTL
+    releases = [p for p in lists.iterdir() if p.name.endswith(("_InRelease", "_Release"))]
+    # The sources list has three suites: Cloudflare, Debian and Debian security.
+    if len(releases) != 3:
+        return 0
+    for release in releases:
+        with release.open("rb") as stream:
+            for line in stream:
+                if line.lower().startswith(b"valid-until:"):
+                    try:
+                        value = line.split(b":", 1)[1].decode("ascii").strip()
+                        # Avoid locale tables and optional email/_strptime modules on OpenWrt.
+                        fields = re.fullmatch(
+                            r"(?:[A-Za-z]{3}, +)?(\d{1,2}) ([A-Za-z]{3}) (\d{4}) "
+                            r"(\d{2}:\d{2}:\d{2}) (UTC|GMT|[+-]\d{4})",
+                            value,
+                        )
+                        if not fields:
+                            return 0
+                        day, month, year, clock, zone = fields.groups()
+                        months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
+                        offset = "+00:00" if zone in ("UTC", "GMT") else zone[:3] + ":" + zone[3:]
+                        date = datetime.fromisoformat(
+                            f"{year}-{months.index(month) + 1:02}-{int(day):02}T{clock}{offset}"
+                        )
+                        expires = min(expires, date.timestamp())
+                    except (TypeError, ValueError, OverflowError, UnicodeError):
+                        return 0
+    return expires
+
+
+def save_upgrade_index(root, plan, origin, checked_at):
+    saved = BASE / "runtime-upgrade-downloads"
+    lists = root / "var/lib/apt/lists-imok"
+    ready = PRIVATE / "verified-upgrade-index.json"
+    # Write the private receipt last. A crash or replacement with different
+    # bytes can only cause a cache miss, never a partly trusted index.
+    ready.unlink(missing_ok=True)
+    with tempfile.TemporaryDirectory(dir=saved) as temp:
+        incoming = Path(temp) / "lists"
+        incoming.mkdir()
+        for item in lists.iterdir():
+            if item.name == "lock" or item.name in ("partial", "auxfiles"):
+                continue
+            if not stat.S_ISREG(item.lstat().st_mode):
+                return False
+            # The prefetch tree is disposable; moving avoids a second index copy.
+            item.rename(incoming / item.name)
+        expires = index_expiry(incoming, checked_at)
+        if expires <= time.time():
+            return False
+        receipt = {
+            "schema": 1,
+            "candidate": plan["candidate"],
+            "origin": origin,
+            "checked_at": checked_at,
+            "expires": expires,
+            "lists_hash": fingerprint(incoming, exclude_mounts=False),
+            "dpkg_hash": file_hash(root / "var/lib/dpkg/status"),
+            "debian_key_hash": file_hash(root / "usr/share/keyrings/debian-archive-keyring.gpg"),
+        }
+        target = saved / "verified-lists"
+        if target.is_dir() and not target.is_symlink():
+            shutil.rmtree(target)
+        else:
+            target.unlink(missing_ok=True)
+        incoming.rename(target)
+        internal(
+            saved,
+            "verified-cloudflare.asc",
+            (root / "usr/share/keyrings/imok-cloudflare.asc").read_text(),
+            0o600,
+        )
+        save(ready, receipt)
+    return True
+
+
+def restore_upgrade_index(root, plan):
+    saved = BASE / "runtime-upgrade-downloads"
     try:
-        key = download("pubkey.gpg", keyfile, 65536)
+        record = document(PRIVATE / "verified-upgrade-index.json", {})
+        if (
+            record.get("schema") != 1
+            or record.get("candidate") != plan.get("candidate")
+            or record["candidate"]["version"] != plan["version"]
+            or record["origin"] not in UPGRADE_ORIGINS
+            or not record["checked_at"]
+            <= time.time()
+            < record["expires"]
+            <= record["checked_at"] + UPGRADE_INDEX_TTL
+            or not bootstrap.private_dir(saved)
+            or record["dpkg_hash"] != file_hash(root / "var/lib/dpkg/status")
+            or record["debian_key_hash"]
+            != file_hash(root / "usr/share/keyrings/debian-archive-keyring.gpg")
+        ):
+            return None
+        keyfile = saved / "verified-cloudflare.asc"
+        if not 0 < bootstrap.file_size(keyfile) <= 65536:
+            return None
+        key = keyfile.read_bytes()
         if hashlib.sha256(key).hexdigest() != KEY_SHA256:
-            raise ControlError("官方签名公钥发生变化，需先审核公钥；未自动信任新密钥")
+            return None
+        source = saved / "verified-lists"
+        if source.is_symlink() or not source.is_dir():
+            return None
+        lists = root / "var/lib/apt/lists-imok"
+        lists.parent.mkdir(parents=True, exist_ok=True)
+        # Authenticate the bytes in the installation copy before APT sees them.
+        with tempfile.TemporaryDirectory(dir=lists.parent) as tmp:
+            copied = Path(tmp) / "lists"
+            shutil.copytree(source, copied, symlinks=True)
+            if fingerprint(copied, exclude_mounts=False) != record["lists_hash"]:
+                return None
+            if lists.is_symlink():
+                raise ControlError("副本的软件源目录为链接，未安装")
+            if lists.exists():
+                shutil.rmtree(lists)
+            copied.rename(lists)
         internal(root, "usr/share/keyrings/imok-cloudflare.asc", key.decode())
-    finally:
-        keyfile.unlink(missing_ok=True)
+        return record
+    except (OSError, KeyError, TypeError, ValueError, ControlError):
+        return None
+
+
+def upgrade_copy(root, plan, *, download_only=False):
+    progress("正在检查本地预下载记录", phase="verify_packages")
+    snapshot = restore_upgrade_index(root, plan)
+    if snapshot is None:
+        progress("没有匹配且有效的预下载记录，正在联网验证软件源签名", phase="verify_sources")
+        keyfile = PRIVATE / "key.download"
+        try:
+            key = download("pubkey.gpg", keyfile, 65536)
+            if hashlib.sha256(key).hexdigest() != KEY_SHA256:
+                raise ControlError("官方签名公钥发生变化，需先审核公钥；未自动信任新密钥")
+            internal(root, "usr/share/keyrings/imok-cloudflare.asc", key.decode())
+        finally:
+            keyfile.unlink(missing_ok=True)
     try:
         host_ca = Path("/etc/ssl/certs/ca-certificates.crt")
         if not (root / "etc/ssl/certs/ca-certificates.crt").is_file() and host_ca.is_file():
@@ -915,47 +1188,118 @@ def upgrade_copy(root, plan):
         "install",
         "cloudflare-warp=" + plan["version"],
     ]
+    ident = root.name.removeprefix(".runtime-stage-")
+    if not re.fullmatch("[a-f0-9]{32}", ident):
+        ident = uuid.uuid4().hex
+    work = BASE / (".runtime-prepare-" + ident)
+    directory(work)
+    saved = BASE / "runtime-upgrade-downloads"
+    directory(saved)
+    cache.mkdir(parents=True, exist_ok=True)
+    module = sys.modules[__name__]
     last_error = None
-    for origin in ("https://deb.debian.org", bootstrap.DEBIAN_APT_MIRROR, bootstrap.DEBIAN_APT_BACKUP):
-        lists = root / "var/lib/apt/lists-imok"
-        if origin != "https://deb.debian.org" and lists.exists():
-            shutil.rmtree(lists)
-        (lists / "partial").mkdir(parents=True, exist_ok=True)
-        internal(
-            root,
-            "etc/apt/sources.list.d/imok-warp.list",
-            "deb [arch=arm64 signed-by=/usr/share/keyrings/imok-cloudflare.asc] "
-            + SOURCE
-            + " bookworm main\n"
-            + f"deb [arch=arm64 signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] {origin}/debian bookworm main\n"
-            + f"deb [arch=arm64 signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] {origin}/debian-security bookworm-security main\n",
-        )
-        for p in cache.glob("*.deb"):
-            p.unlink()
-        try:
-            run(args + ["--error-on=any", "update"], 180)
-            progress("正在下载已确认的 WARP 版本；现用环境尚未替换", phase="download_packages")
-            run(args + ["--download-only"] + install, 600)
+    try:
+        attempts = [(snapshot["origin"], True)] if snapshot else []
+        attempts.extend((origin, False) for origin in UPGRADE_ORIGINS)
+        for origin, reused in attempts:
+            lists = root / "var/lib/apt/lists-imok"
+            if not reused and lists.exists():
+                if lists.is_symlink():
+                    raise ControlError("副本的软件源目录为链接，未安装")
+                shutil.rmtree(lists)
+            (lists / "partial").mkdir(parents=True, exist_ok=True)
+            bootstrap.write_apt_sources(module, root, origin)
+            try:
+                if reused:
+                    progress(
+                        "使用预下载时已验证的目录，正在本地核对安装包", phase="verify_packages"
+                    )
+                else:
+                    progress("正在联网核验 Cloudflare 和 Debian 软件源签名", phase="verify_sources")
+                    checked_at = time.time()
+                    run(args + ["--error-on=any", "update"], 180, operation="读取并验证软件源索引")
+                warp, deps = bootstrap.signed_plan(
+                    module,
+                    root,
+                    {**plan["candidate"], "version": plan["version"]},
+                    origin,
+                    install=install,
+                )
+                rows = [warp, *deps]
+                names = {row["name"] for row in rows}
+                for folder in (saved, cache):
+                    for item in folder.glob("*.deb"):
+                        if item.name not in names:
+                            item.unlink()
+                missing = []
+                restored = set()
+                for row in rows:
+                    target = cache / row["name"]
+                    if bootstrap.matches(module, target, row, apt_owned=True):
+                        continue
+                    target.unlink(missing_ok=True)
+                    source = saved / row["name"]
+                    if bootstrap.file_size(source) == row["size"]:
+                        shutil.copyfile(source, target)
+                        target.chmod(0o644)
+                        if bootstrap.matches(module, target, row):
+                            restored.add(row["name"])
+                            continue
+                        target.unlink()
+                    missing.append(row)
+                if missing:
+                    required = sum(row["size"] for row in missing)
+                    if shutil.disk_usage(BASE).free < 2 * required:
+                        raise ControlError("可用空间不足以下载并缓存更新包")
+                    save(
+                        work / "progress.json",
+                        {
+                            "upgrade": True,
+                            "dependencies": {row["name"]: row["size"] for row in rows},
+                        },
+                    )
+                    progress(
+                        "正在下载缺少的更新包和依赖，已校验的文件可复用",
+                        phase="download_packages",
+                        download_id=ident,
+                    )
+                    try:
+                        run(args + ["--download-only"] + install, 600, operation="下载更新包或依赖")
+                    except ControlError:
+                        # Keep every completed signed package even if another transfer failed.
+                        for row in missing:
+                            bootstrap.save_package(module, cache / row["name"], saved, row)
+                        raise
+            except ControlError as error:
+                last_error = error
+                continue
+            progress("正在核对软件包大小和 SHA-256", phase="verify_packages")
+            for row in rows:
+                if row["name"] in restored:
+                    # Already hashed the installation copy. Recheck only if APT ran afterwards.
+                    if not missing or bootstrap.matches(
+                        module, cache / row["name"], row, apt_owned=True
+                    ):
+                        continue
+                    raise ControlError("本地缓存复制后发生变化，未安装")
+                if not bootstrap.save_package(module, cache / row["name"], saved, row):
+                    raise ControlError("下载的软件包与签名目录不符，未安装")
+            if reused and not snapshot["checked_at"] <= time.time() < snapshot["expires"]:
+                last_error = ControlError("预下载的软件源目录已过期，请重新联网核验")
+                continue
+            if download_only and not reused:
+                if not save_upgrade_index(root, plan, origin, checked_at):
+                    raise ControlError("更新包已缓存，目录缺少有效的发布信息，升级时需再次联网核验")
             last_error = None
             break
-        except ControlError as error:
-            last_error = error
-    if last_error is not None:
-        raise last_error
-    # APT checks the signed InRelease; independently bind the downloaded .deb to
-    # the version/size/SHA the user confirmed. Never execute an unverified .deb.
-    progress("正在校验下载的软件包；现用环境尚未替换", phase="verify_packages")
-    files = list(cache.glob("cloudflare-warp_*.deb"))
-    wanted = plan["candidate"]
-    if (
-        len(files) != 1
-        or files[0].stat().st_size != wanted["size"]
-        or file_hash(files[0]) != wanted["sha256"]
-    ):
-        raise ControlError("软件下载结果与确认版本的校验值不一致，未安装")
-    install_apt(
-        args + ["--no-download"] + install, 600, "正在独立副本中安装已校验组件；未启动隧道"
-    )
+        if last_error is not None:
+            raise last_error
+        if not download_only:
+            install_apt(
+                args + ["--no-download"] + install, 600, "正在独立副本中安装已校验组件；未启动隧道"
+            )
+    finally:
+        shutil.rmtree(work)
 
 
 def apt_progress(name):
@@ -983,7 +1327,12 @@ def apt_progress(name):
             continue
         result["install_percent"] = max(result.get("install_percent", 0), int(row[1]))
         if row[2].startswith(
-            (b"Preparing to configure ", b"Configuring ", b"Installed ", b"Running post-installation ")
+            (
+                b"Preparing to configure ",
+                b"Configuring ",
+                b"Installed ",
+                b"Running post-installation ",
+            )
         ):
             result["install_step"] = "configure"
         elif row[2].startswith((b"Preparing ", b"Unpacking ", b"Installing ")):
@@ -1029,26 +1378,27 @@ def prune_backups(keep=2):
     folder = BASE / "runtime-backups"
     if not folder.is_dir() or folder.is_symlink():
         return
-    valid = backups()
-    keep_ids = {row["id"] for row in valid[:keep]}
-    for item in folder.iterdir():
-        if item.is_symlink() or not re.fullmatch("[a-f0-9]{32}", item.name):
-            continue
-        if item.name not in keep_ids:
-            shutil.rmtree(item, ignore_errors=True)
+    for row in expiring_backups(backups(), keep):
+        shutil.rmtree(folder / row["id"], ignore_errors=True)
     for failed in BASE.glob(".runtime-failed-*"):
         if not failed.is_symlink() and failed.is_dir():
             shutil.rmtree(failed, ignore_errors=True)
 
 
-def swap(stage, version):
+def swap(stage, version, *, expected_source=None):
     root = BASE / "runtime"
     ident = uuid.uuid4().hex
     backup = BASE / "runtime-backups" / ident
-    directory(backup)
     journal = BASE / ".runtime-transaction.json"
     old = package_info(root)
-    before = fingerprint(root) if root.exists() else None
+    if expected_source is None:
+        before = fingerprint(root) if root.exists() else None
+    else:
+        observed = upgrade_source(root)
+        if observed != expected_source:
+            raise ControlError("现用 WARP 文件内容、权限或属主在升级期间发生变化；未替换现用环境")
+        before = observed[0]
+    directory(backup)
     save(
         backup / "meta.json",
         {
@@ -1092,7 +1442,6 @@ def swap(stage, version):
         )
         journal.unlink()
         sync_directory(BASE)
-        prune_backups()
     except Exception:
         if (backup / "runtime").exists():
             if root.exists():
@@ -1111,6 +1460,7 @@ def swap(stage, version):
             journal.unlink(missing_ok=True)
             sync_directory(BASE)
         raise
+    prune_backups()
 
 
 def recover(plan):
@@ -1158,8 +1508,10 @@ def execute(plan_id, confirmation):
         p = document(PRIVATE / "plan.json", {})
         if p.get("id") != plan_id or not -5 <= time.time() - p.get("created_at", 0) <= 300:
             raise ControlError("维护确认已过期或已使用，请重新检查")
-        if not supported() or p.get("context") != context():
-            raise ControlError("设备、账户或配置已变化，请重新检查；未执行旧确认")
+        if not supported():
+            raise ControlError("当前平台不支持维护，请重新检查")
+        upgrading = p["operation"] == "upgrade"
+        verify_context(p.get("context"), context(upgrading=upgrading))
         directory(RUN)
         from runtime_guard import maintenance
 
@@ -1167,6 +1519,12 @@ def execute(plan_id, confirmation):
             inactive()
             if recovery_required() and p["operation"] not in ("rollback", "recover"):
                 raise ControlError("检测到未完成的环境替换，请先核对恢复状态")
+            if "expiring_backups" in p and (
+                p.get("pinned_backup") != pinned_backup()
+                or p["expiring_backups"]
+                != expiring_backups(backups(), 1 if (BASE / "runtime").exists() else 2)
+            ):
+                raise ControlError("将保留或淘汰的副本发生变化，请重新预览")
             (PRIVATE / "plan.json").unlink()
             if shutil.disk_usage(BASE).free < p["required_bytes"]:
                 raise ControlError("可用存储已变化，未开始维护")
@@ -1175,6 +1533,7 @@ def execute(plan_id, confirmation):
                 return
             stage = BASE / (".runtime-stage-" + uuid.uuid4().hex)
             upload_copy = BASE / (".claimed-" + uuid.uuid4().hex + ".tgz")
+            expected_source = None
             try:
                 progress("正在准备独立副本；原环境尚未替换", phase="prepare_install")
                 if p["operation"] == "install":
@@ -1193,7 +1552,9 @@ def execute(plan_id, confirmation):
                         raise ControlError("首次安装包含身份数据，未安装")
                 elif p["operation"] == "online-install":
                     bootstrap.install(sys.modules[__name__], p, stage)
-                elif p["operation"] == "upgrade":
+                elif upgrading:
+                    progress("正在记录现用 WARP 文件以便在替换前比对", phase="prepare_install")
+                    expected_source = upgrade_source(BASE / "runtime")
                     copy_runtime(BASE / "runtime", stage)
                     original_identity = identity(BASE / "runtime")
                     upgrade_copy(stage, p)
@@ -1231,10 +1592,9 @@ def execute(plan_id, confirmation):
                     progress("正在自检恢复副本；现用环境尚未替换", phase="verify_install")
                     test_runtime(stage, p["version"])
                 inactive()
-                if p["context"] != context():
-                    raise ControlError("维护期间账户或配置已变化，未提交新环境；请重新检查后确认")
-                progress("副本检查通过；正在提交运行环境", phase="commit")
-                swap(stage, package_info(stage)["version"])
+                verify_context(p["context"], context(upgrading=upgrading))
+                progress("副本自检通过，正在核对并替换现用环境", phase="commit")
+                swap(stage, package_info(stage)["version"], expected_source=expected_source)
                 if p["operation"] == "install":
                     (BASE / "runtime-uploads/runtime.tgz").unlink(missing_ok=True)
                 if p["operation"] == "online-install":
@@ -1309,13 +1669,15 @@ def ensure_no_active_job():
     pending = document(PRIVATE / "pending.json", {})
     now = time.time()
     if (
-        j.get("state") == "running" and -5 <= now - j.get("updated_at", 0) < 1800
-        or pending.get("token") and -5 <= now - pending.get("created_at", 0) < 60
+        j.get("state") == "running"
+        and -5 <= now - j.get("updated_at", 0) < 1800
+        or pending.get("token")
+        and -5 <= now - pending.get("created_at", 0) < 60
     ):
         raise ControlError("已有维护任务正在执行，请等待结果")
 
 
-def queue(action, payload):
+def queue(action, payload, *, request_id=None):
     with job_lock():
         ensure_no_active_job()
         if action == "first-install":
@@ -1338,10 +1700,15 @@ def queue(action, payload):
         local = package_info(BASE / "runtime")
         save(
             PRIVATE / "job.json",
-            {"state": "queued", "local_version": local["version"] if local else None},
+            {
+                "state": "queued",
+                "local_version": local["version"] if local else None,
+                "request_id": request_id,
+            },
         )
         messages = {
             "check": "正在检查版本",
+            "prefetch-upgrade": "正在准备预下载 WARP 更新包和依赖",
             "prepare-online": "正在自动检测并准备安装文件",
             "first-install": "正在检查首次安装条件",
             "execute": "维护请求已提交；正在再次核对条件",
@@ -1374,11 +1741,13 @@ def dispatch(action, request_id):
                 raise ControlError("请选择支持的检查频率")
             save(PRIVATE / "settings.json", {"hours": h})
             result = {"saved": True}
+        elif action == "pin-backup":
+            result = set_backup_pin(payload.get("backup_id"), payload.get("expected_pin"))
         elif action == "plan":
             with job_lock():
                 ensure_no_active_job()
                 result = {"plan": make_plan(payload)}
-        elif action in ("check", "execute", "prepare-online", "first-install"):
+        elif action in ("check", "execute", "prepare-online", "first-install", "prefetch-upgrade"):
             if (
                 action == "prepare-online"
                 and "refresh" in payload
@@ -1387,7 +1756,7 @@ def dispatch(action, request_id):
                 raise ControlError("请选择有效的下载组件")
             if action == "first-install" and payload != {"confirmation": "CONFIRM"}:
                 raise ControlError("请先确认首次安装 WARP")
-            queue(action, payload)
+            queue(action, payload, request_id=request_id.split(":")[0])
             result = {"submitted": True}
         else:
             raise ControlError("不支持的维护操作")
@@ -1412,12 +1781,13 @@ def job(action, token):
                 "success" if c["state"] == "checked" else "failed",
                 phase="complete" if c["state"] == "checked" else "check_version",
             )
+        elif action == "prefetch-upgrade":
+            prefetch_upgrade()
         elif action == "prepare-online":
             bootstrap.prepare(sys.modules[__name__], refresh=d["payload"].get("refresh"))
         elif action == "first-install":
             expected = d["payload"]["context"]
-            if expected != context():
-                raise ControlError("账户或配置已变化，请重新确认安装")
+            verify_context(expected)
             module = sys.modules[__name__]
             try:
                 with job_lock():
@@ -1437,16 +1807,35 @@ def job(action, token):
         )
 
 
+def recover_interrupted_check():
+    # The whole index fetch has a 50-second command deadline. Only the lock
+    # owner may change its state; an unusually slow live reader is left alone.
+    def expired(record):
+        age = time.time() - record.get("last_attempt_at", 0)
+        return record.get("state") == "checking" and (age > 120 or age < -300)
+
+    path = PRIVATE / "check.json"
+    if expired(document(path, {})):
+        with job_lock():
+            state = document(path, {})
+            if expired(state):
+                state.update(state="failed", message="上次版本检查已中断，请重新检查更新")
+                save(path, state)
+
+
 def watch():
     # One process, bounded daily metadata reads; independent of tunnel enablement.
     while True:
         try:
+            recover_interrupted_check()
             j = document(PRIVATE / "job.json", {})
             if j.get("state") == "running" and time.time() - j.get("updated_at", 0) > 120:
                 with job_lock():
                     j = document(PRIVATE / "job.json", {})
                     if j.get("state") == "running" and time.time() - j.get("updated_at", 0) > 120:
-                        progress("上次维护进程未完成，请核对恢复状态；未自动重试安装", "interrupted")
+                        progress(
+                            "上次维护进程未完成，请核对恢复状态；未自动重试安装", "interrupted"
+                        )
                 j = document(PRIVATE / "job.json", {})
             if (
                 j.get("state") != "running"

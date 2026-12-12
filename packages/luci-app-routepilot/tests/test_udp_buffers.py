@@ -28,10 +28,10 @@ class BufferTests(unittest.TestCase):
         return sock, result
 
     def test_only_cloudflare_udp_socket_grows_without_sysctl_changes(self):
-        sock, result = self.exercise("162.159.197.2", [212992, 212992, 4194304, 4194304])
-        self.assertEqual(result[0]["after"], [4194304, 4194304])
+        sock, result = self.exercise("162.159.197.2", [212992, 212992, 2097152, 2097152])
+        self.assertEqual(result[0]["after"], [2097152, 2097152])
         self.assertEqual(sock.setsockopt.call_count, 2)
-        sock.setsockopt.assert_any_call(socket.SOL_SOCKET, 32, 2097152)
+        sock.setsockopt.assert_any_call(socket.SOL_SOCKET, 32, 1048576)
 
     def test_foreign_socket_is_not_changed(self):
         sock, result = self.exercise("223.5.5.5", [])

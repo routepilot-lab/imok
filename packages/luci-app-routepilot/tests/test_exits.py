@@ -7,6 +7,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import runpy
 import unittest
 from unittest.mock import Mock, patch
 
@@ -121,16 +122,118 @@ class ExitTests(unittest.TestCase):
         self.assertEqual(popen.call_args.kwargs["env"]["LC_ALL"], "C")
 
     def test_timeout_kills_query_process_group_and_reports_no_partial_result(self):
-        child = Mock(pid=1234)
-        child.communicate.side_effect = [subprocess.TimeoutExpired("cli", 8), ("partial", "")]
+        children = [Mock(pid=1234 + i, returncode=-9) for i in range(2)]
+        for child in children:
+            child.communicate.side_effect = [subprocess.TimeoutExpired("cli", 8), ("partial", "")]
         with (
-            patch.object(exits.subprocess, "Popen", return_value=child),
+            patch.object(exits.subprocess, "Popen", side_effect=children),
             patch.object(exits.os, "killpg") as kill,
         ):
             with self.assertRaises(RuntimeError):
                 exits.read_networks()
-            kill.assert_called_once_with(1234, signal.SIGKILL)
-        self.assertEqual(child.communicate.call_count, 2)
+            self.assertEqual(kill.call_args_list, [unittest.mock.call(1234,signal.SIGKILL),unittest.mock.call(1235,signal.SIGKILL)])
+        for child in children:
+            self.assertEqual(child.communicate.call_count, 2)
+            self.assertTrue(all(0 < call.kwargs.get("timeout",0) <= 8 for call in child.communicate.call_args_list))
+
+    def test_first_timeout_retries_once_and_recovers_complete_directory(self):
+        slow = Mock(pid=1234,returncode=-9)
+        slow.communicate.side_effect = [subprocess.TimeoutExpired("cli",8),("partial secret", "secret")]
+        good = Mock(returncode=0)
+        good.communicate.return_value = (directory(),"")
+        with patch.object(exits.subprocess,"Popen",side_effect=[slow,good]) as popen, patch.object(exits.os,"killpg"):
+            value = exits.read_networks()
+        self.assertTrue(value["available"])
+        self.assertEqual(value["attempts"],2)
+        self.assertEqual(len(value["networks"]),4)
+        self.assertEqual(popen.call_count,2)
+        for call in popen.call_args_list:
+            self.assertEqual(call.args[0][-2:],["vnet","--no-paginate"])
+
+    def test_real_query_process_is_killed_before_retry_without_router_commands(self):
+        original_popen = subprocess.Popen
+        processes = []
+        def launch(args, **kwargs):
+            self.assertEqual(args[-2:],["vnet","--no-paginate"])
+            code = "import time;print('partial',flush=True);time.sleep(60)" if not processes else "print("+repr(directory())+")"
+            process = original_popen([sys.executable,"-c",code],**kwargs)
+            processes.append(process)
+            return process
+        with patch.object(exits.subprocess,"Popen",side_effect=launch),patch.object(exits,"ATTEMPT_SECONDS",0.4),patch.object(exits,"REAP_SECONDS",0.1),patch.object(exits,"TOTAL_SECONDS",1.5):
+            value = exits.read_networks()
+        self.assertEqual(value["attempts"],2)
+        self.assertEqual(len(value["networks"]),4)
+        self.assertEqual(processes[0].returncode,-signal.SIGKILL)
+        self.assertEqual(processes[1].returncode,0)
+
+    def test_transient_failure_retries_but_permanent_failure_and_format_do_not(self):
+        temporary = Mock(returncode=1)
+        temporary.communicate.return_value = ("", "Error communicating with daemon: temporarily unavailable")
+        good = Mock(returncode=0)
+        good.communicate.return_value = (directory(),"")
+        with patch.object(exits.subprocess,"Popen",side_effect=[temporary,good]):
+            self.assertEqual(exits.read_networks()["attempts"],2)
+        for output,code in (("not a directory",0),("Not registered",1)):
+            bad = Mock(returncode=code)
+            bad.communicate.return_value = (output, "sensitive upstream body")
+            with patch.object(exits.subprocess,"Popen",return_value=bad) as popen:
+                with self.assertRaises(exits.DirectoryError) as caught:
+                    exits.read_networks()
+            self.assertEqual(caught.exception.code,"format_changed" if code==0 else "client_unavailable")
+            popen.assert_called_once()
+            self.assertNotIn("sensitive",str(caught.exception))
+
+    def test_attempt_and_retry_share_bounded_time_including_reap(self):
+        clock = [100.0]
+        children = [Mock(pid=1234+i,returncode=-9) for i in range(2)]
+        for child in children:
+            def communicate(*,timeout):
+                clock[0] += timeout
+                if timeout > 1:
+                    raise subprocess.TimeoutExpired("cli",timeout)
+                return ("partial","")
+            child.communicate.side_effect = communicate
+        with patch.object(exits.time,"monotonic",side_effect=lambda:clock[0]), patch.object(exits.subprocess,"Popen",side_effect=children),patch.object(exits.os,"killpg"):
+            with self.assertRaises(exits.DirectoryError) as caught:
+                exits.read_networks()
+        self.assertEqual(caught.exception.code,"timeout")
+        self.assertLessEqual(clock[0]-100,17)
+
+    def test_reap_never_communicates_without_timeout_or_starts_overlapping_retry(self):
+        child = Mock(pid=1234,returncode=None)
+        child.poll.return_value = None
+        child.communicate.side_effect = subprocess.TimeoutExpired("cli",8)
+        with patch.object(exits.subprocess,"Popen",return_value=child) as popen,patch.object(exits.os,"killpg"):
+            with self.assertRaises(exits.DirectoryError):
+                exits.read_networks()
+        popen.assert_called_once()
+        self.assertTrue(all(0 < call.kwargs.get("timeout",0) <= 8 for call in child.communicate.call_args_list))
+        child.stdout.close.assert_called_once()
+        child.stderr.close.assert_called_once()
+
+    def test_wrapper_preserves_safe_failure_receipt_and_empty_success(self):
+        wrapper=ROOT/"root/usr/libexec/routepilot-exits"
+        error=exits.DirectoryError("timeout",attempts=2)
+        with patch.object(exits,"read_networks",side_effect=error),patch.object(sys,"argv",["routepilot-exits"]),patch("sys.stdout",new_callable=io.StringIO) as out:
+            runpy.run_path(str(wrapper),run_name="__main__")
+        value=json.loads(out.getvalue())
+        self.assertEqual((value["available"],value["networks"],value["error_code"],value["attempts"]),(False,[],"timeout",2))
+        self.assertIn("超时",value["message"])
+        with patch.object(exits,"read_networks",side_effect=RuntimeError("token=secret")),patch.object(sys,"argv",["routepilot-exits"]),patch("sys.stdout",new_callable=io.StringIO) as out:
+            runpy.run_path(str(wrapper),run_name="__main__")
+        self.assertNotIn("secret",out.getvalue())
+        self.assertFalse(json.loads(out.getvalue())["available"])
+        child=Mock(returncode=0)
+        child.communicate.return_value=(directory([]),"")
+        with patch.object(exits.subprocess,"Popen",return_value=child):
+            self.assertTrue(exits.read_networks()["available"])
+
+    def test_bad_wrapper_arguments_stay_nonzero_and_never_query(self):
+        with patch.object(exits,"read_networks") as read,patch.object(sys,"argv",["routepilot-exits","token=secret"]):
+            with self.assertRaises(SystemExit) as caught:
+                runpy.run_path(str(ROOT/"root/usr/libexec/routepilot-exits"),run_name="__main__")
+        self.assertNotIn("secret",str(caught.exception))
+        read.assert_not_called()
 
     def test_missing_uuid_does_not_issue_switch_or_connect(self):
         with patch.object(mplane, "cli", return_value=Mock(stdout=directory())) as cli:

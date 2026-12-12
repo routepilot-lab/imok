@@ -264,6 +264,18 @@ class Maintenance(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 guard.open_lock(self.run, fcntl.LOCK_SH)
 
+    def test_interrupted_check_requires_expired_attempt_and_free_worker_lock(self):
+        path = self.private / "check.json"
+        m.save(path, {"state": "checking", "last_attempt_at": time.time()})
+        m.recover_interrupted_check()
+        self.assertEqual(m.document(path)["state"], "checking")
+        m.save(path, {"state": "checking", "last_attempt_at": time.time() - 121})
+        with m.job_lock(), self.assertRaises(ControlError):
+            m.recover_interrupted_check()
+        self.assertEqual(m.document(path)["state"], "checking")
+        m.recover_interrupted_check()
+        self.assertEqual(m.document(path)["state"], "failed")
+
     def test_context_changes_after_identity_or_config_edit(self):
         root = self.runtime()
         a = m.context()
@@ -272,6 +284,36 @@ class Maintenance(unittest.TestCase):
         a = m.context()
         self.config["main"]["apply_nonce"] = "different"
         self.assertNotEqual(a, m.context())
+
+    def test_context_ignores_uci_bookkeeping_but_reports_real_changes_privately(self):
+        root = self.runtime()
+        self.config["main"][".index"] = 1
+        expected = m.context()
+        self.config["main"][".index"] = 2
+        m.verify_context(expected)
+        self.config["main"]["organization"] = "synthetic-private-org"
+        (root / "var/lib/cloudflare-warp/reg.json").write_text("synthetic-private-key")
+        with self.assertRaisesRegex(ControlError, "imOK 主配置、WARP 账户文件") as err:
+            m.verify_context(expected)
+        self.assertNotIn("private", str(err.exception))
+        with self.assertRaisesRegex(ControlError, "重新确认"):
+            m.verify_context("old-aggregate-hash")
+
+    def test_legacy_context_is_stable_if_cli_probe_times_out(self):
+        root = self.runtime()
+        (root / "var/lib/dpkg/status").write_text("")
+        header = bytearray(20)
+        header[:6] = b"\x7fELF\x02\x01"
+        header[18:20] = (183).to_bytes(2, "little")
+        cli = root / "usr/bin/warp-cli"
+        cli.write_bytes(header)
+        with patch.object(m, "run", side_effect=ControlError("timeout")) as probe:
+            expected = m.context()
+            m.verify_context(expected)
+            cli.write_bytes(header + b"changed")
+            with self.assertRaisesRegex(ControlError, "现用 WARP 软件包"):
+                m.verify_context(expected)
+            probe.assert_not_called()
 
     def test_confirm_plan_is_required_expires_and_binds_context(self):
         self.runtime()
@@ -373,6 +415,33 @@ class Maintenance(unittest.TestCase):
         with self.assertRaises(ControlError):
             m.internal(root, "linked/pwn", "x")
 
+    def test_pin_keeps_known_good_copy_beyond_two_recent_swaps(self):
+        self.runtime(version="2026.1.1.0")
+        with patch.object(m, "test_runtime"):
+            for n in range(2, 6):
+                stage = self.runtime(self.base / "stage", version=f"2026.{n}.1.0")
+                m.swap(stage, f"2026.{n}.1.0")
+                if n == 2:
+                    pin = m.backups()[0]["id"]
+                    m.set_backup_pin(pin, "")
+        rows = m.backups()
+        self.assertEqual([r["version"] for r in rows], ["2026.4.1.0", "2026.3.1.0", "2026.1.1.0"])
+        self.assertEqual([r["version"] for r in m.expiring_backups(rows, 1)], ["2026.3.1.0"])
+        with self.assertRaises(ControlError):
+            m.set_backup_pin("", "stale")
+        with self.assertRaises(ControlError):
+            m.set_backup_pin("missing", pin)
+        plan = self.plan("rollback", backup_id=rows[0]["id"])
+        self.assertEqual(plan["expiring_backups"], [rows[1]])
+        self.assertIn(pin, [r["id"] for r in plan["retained_backups"]])
+        self.assertGreater(plan["free_bytes"], plan["required_bytes"])
+        m.set_backup_pin("", pin)
+        with patch.object(m, "inactive"), self.assertRaisesRegex(ControlError, "重新预览"):
+            m.execute(plan["id"], "CONFIRM")
+        self.assertEqual(len(m.backups()), 3, "unpinning alone cannot delete the copy")
+        m.prune_backups()
+        self.assertEqual(len(m.backups()), 2)
+
     def test_upgrade_preserves_identity_and_retains_original_for_rollback(self):
         root = self.runtime()
         self.fresh()
@@ -401,6 +470,87 @@ class Maintenance(unittest.TestCase):
         self.assertFalse((self.base / ".runtime-transaction.json").exists())
         with self.assertRaises(ControlError):
             m.execute(p["id"], "CONFIRM")
+
+    def replace_with_identical_directory(self, root, label):
+        copy = self.base / ("copy-" + label)
+        original = self.base / ("original-" + label)
+        m.shutil.copytree(root, copy, symlinks=True)
+        root.rename(original)
+        copy.rename(root)
+        self.assertNotEqual(original.stat().st_ino, root.stat().st_ino)
+
+    def test_upgrade_and_rollback_after_identical_live_directory_inode_changes(self):
+        root = self.runtime()
+        self.fresh()
+        old = m.fingerprint(root)
+        plan = self.plan()
+        self.replace_with_identical_directory(root, "before-job")
+
+        def install(stage, offer):
+            self.replace_with_identical_directory(root, "before-commit")
+            db = stage / "var/lib/dpkg/status"
+            db.write_text(db.read_text().replace("2026.8.2115.0", offer["version"]))
+
+        with (
+            patch.object(m, "inactive"),
+            patch.object(m, "upgrade_copy", side_effect=install),
+            patch.object(
+                m, "test_runtime", side_effect=lambda path, version=None: m.package_info(path)
+            ),
+        ):
+            m.execute(plan["id"], "CONFIRM")
+            self.assertEqual(m.package_info(root)["version"], "2026.9.1.0")
+            (backup,) = m.backups()
+            self.assertEqual(
+                m.fingerprint(self.base / "runtime-backups" / backup["id"] / "runtime"), old
+            )
+            rollback = self.plan("rollback", backup_id=backup["id"])
+            m.execute(rollback["id"], "CONFIRM")
+        self.assertEqual(m.package_info(root)["version"], "2026.8.2115.0")
+        self.assertEqual(
+            (root / "var/lib/cloudflare-warp/reg.json").read_text(),
+            "SYNTHETIC identity, never a key",
+        )
+        self.assertFalse(m.recovery_required())
+
+    def test_real_live_file_edit_blocks_upgrade_even_with_stable_inode_and_version(self):
+        root = self.runtime()
+        self.fresh()
+        asset = root / "usr/lib/other-component"
+        asset.write_bytes(b"old")
+        plan = self.plan()
+
+        def install(stage, offer):
+            asset.write_bytes(b"new")  # Same length, outside the account and package records.
+            db = stage / "var/lib/dpkg/status"
+            db.write_text(db.read_text().replace("2026.8.2115.0", offer["version"]))
+
+        with (
+            patch.object(m, "inactive"),
+            patch.object(m, "upgrade_copy", side_effect=install),
+            patch.object(
+                m, "test_runtime", side_effect=lambda path, version=None: m.package_info(path)
+            ),
+        ):
+            with self.assertRaisesRegex(ControlError, "文件内容、权限或属主"):
+                m.execute(plan["id"], "CONFIRM")
+        self.assertEqual(asset.read_bytes(), b"new")
+        self.assertEqual(m.package_info(root)["version"], "2026.8.2115.0")
+        self.assertEqual(m.backups(), [])
+        self.assertFalse(m.recovery_required())
+
+    def test_upgrade_rejects_changed_permissions_and_root_symlinks(self):
+        root = self.runtime()
+        original = m.upgrade_source(root)
+        (root / "usr/bin/warp-cli").chmod(0o700)
+        self.assertNotEqual(original, m.upgrade_source(root))
+        saved = self.base / "original"
+        root.rename(saved)
+        root.symlink_to(saved, target_is_directory=True)
+        with self.assertRaises(ControlError):
+            m.context(upgrading=True)
+        with self.assertRaises(ControlError):
+            m.upgrade_source(root)
 
     def test_upgrade_identity_change_aborts_before_swap(self):
         root = self.runtime()
@@ -516,6 +666,11 @@ class Maintenance(unittest.TestCase):
                 m.upgrade_copy(root, {"version": "2026.9.1.0"})
         m.run.assert_not_called()
 
+    def signed_listing(self, *packages):
+        return "\n".join(
+            f"'{m.SOURCE}{name}' {name} {size} SHA256:{sha}" for name, size, sha in packages
+        )
+
     def test_package_hash_mismatch_never_reaches_install(self):
         root = self.runtime(self.base / "stage")
         (root / "dev").mkdir()
@@ -525,6 +680,8 @@ class Maintenance(unittest.TestCase):
 
         def execute(args, *a, **kw):
             commands.append((args, kw))
+            if "--print-uris" in args:
+                return self.signed_listing(("cloudflare-warp_2026.9.1.0_arm64.deb", 3, "0" * 64))
             if "--download-only" in args:
                 (cache / "cloudflare-warp_2026.9.1.0_arm64.deb").write_bytes(b"BAD")
             return ""
@@ -555,6 +712,10 @@ class Maintenance(unittest.TestCase):
 
         def execute(args, *a, **kw):
             commands.append((args, kw))
+            if "--print-uris" in args:
+                return self.signed_listing(
+                    ("cloudflare-warp_2026.9.1.0_arm64.deb", 2, hashlib.sha256(b"OK").hexdigest())
+                )
             if "--download-only" in args:
                 (cache / "cloudflare-warp_2026.9.1.0_arm64.deb").write_bytes(b"OK")
             return ""
@@ -573,9 +734,168 @@ class Maintenance(unittest.TestCase):
                     "candidate": {"size": 2, "sha256": hashlib.sha256(b"OK").hexdigest()},
                 },
             )
-        (install_args, options), = [(args, kw) for args, kw in commands if "--no-download" in args]
+        ((install_args, options),) = [
+            (args, kw) for args, kw in commands if "--no-download" in args
+        ]
         self.assertTrue(options["isolated"])
         self.assertIn(f"APT::Status-Fd={options['pass_fds'][0]}", install_args)
+
+    def write_signed_indexes(self, lists, valid_until=None):
+        lists.mkdir(parents=True, exist_ok=True)
+        for suite in ("warp", "debian", "security"):
+            lines = "Suite: " + suite + "\n"
+            if valid_until and suite == "security":
+                lines += "Valid-Until: " + valid_until + "\n"
+            (lists / (suite + "_InRelease")).write_text(lines)
+        (lists / "warp_Packages").write_bytes(b"synthetic-authenticated-index")
+
+    def test_verified_index_reuse_requires_matching_receipt_bytes_and_expiry(self):
+        from email.utils import formatdate
+
+        stage = self.runtime(self.base / "stage")
+        ring = stage / "usr/share/keyrings/debian-archive-keyring.gpg"
+        ring.parent.mkdir(parents=True)
+        ring.write_bytes(b"mock-debian")
+        key = b"mock-cloudflare"
+        (ring.parent / "imok-cloudflare.asc").write_bytes(key)
+        now = int(time.time())
+        plan = {"version": "2026.9.1.0", "candidate": m.candidate(self.catalog())}
+        saved = self.base / "runtime-upgrade-downloads"
+        m.directory(saved)
+        # A pre-3.9.0-5 cache has packages but no signed index receipt.
+        self.assertIsNone(m.restore_upgrade_index(stage, plan))
+        lists = stage / "var/lib/apt/lists-imok"
+        self.write_signed_indexes(lists, formatdate(now + 600, usegmt=True))
+        with patch.object(m, "KEY_SHA256", hashlib.sha256(key).hexdigest()):
+            self.assertTrue(m.save_upgrade_index(stage, plan, m.UPGRADE_ORIGINS[0], now))
+            self.assertTrue(m.restore_upgrade_index(stage, plan))
+            with patch.object(m.time, "time", return_value=now + 601):
+                self.assertIsNone(m.restore_upgrade_index(stage, plan))
+            with patch.object(m.time, "time", return_value=now - 1):
+                self.assertIsNone(m.restore_upgrade_index(stage, plan))
+            self.assertIsNone(
+                m.restore_upgrade_index(
+                    stage, {**plan, "candidate": {**plan["candidate"], "sha256": "b" * 64}}
+                )
+            )
+            ring.write_bytes(b"changed-keyring")
+            self.assertIsNone(m.restore_upgrade_index(stage, plan))
+            ring.write_bytes(b"mock-debian")
+            status = stage / "var/lib/dpkg/status"
+            original = status.read_bytes()
+            status.write_bytes(b"changed-installed-package-database")
+            self.assertIsNone(m.restore_upgrade_index(stage, plan))
+            status.write_bytes(original)
+            (saved / "verified-lists/warp_Packages").write_bytes(b"changed-index")
+            self.assertIsNone(m.restore_upgrade_index(stage, plan))
+
+    def test_index_expiry_respects_local_cap_and_requires_valid_release_metadata(self):
+        lists = self.folder / "lists"
+        self.write_signed_indexes(lists)
+        self.assertEqual(m.index_expiry(lists, 100), 100 + 24 * 3600)
+        self.write_signed_indexes(lists, "invalid date")
+        self.assertEqual(m.index_expiry(lists, 100), 0)
+        (lists / "security_InRelease").unlink()
+        self.assertEqual(m.index_expiry(lists, 100), 0)
+
+    def test_prefetch_with_active_line_then_retry_uses_only_valid_signed_packages(self):
+        import contextlib
+
+        root = self.runtime()
+        ring = root / "usr/share/keyrings/debian-archive-keyring.gpg"
+        ring.parent.mkdir(parents=True)
+        ring.write_bytes(b"synthetic-debian-ring")
+        self.config["main"]["enabled"] = "1"
+        self.fresh()
+        version = "2026.9.1.0"
+        warp = f"cloudflare-warp_{version}_arm64.deb"
+        dep = "example_1_arm64.deb"
+        contents = {warp: b"x" * 4096, dep: b"dependency"}
+        hashes = {n: hashlib.sha256(v).hexdigest() for n, v in contents.items()}
+        checked = m.document(self.private / "check.json")
+        checked["candidate"]["sha256"] = hashes[warp]
+        m.save(self.private / "check.json", checked)
+        before = m.fingerprint(root)
+        transfers = []
+        plans = []
+        network_updates = []
+        installs = []
+        meter = []
+
+        def apt(args, *a, **kw):
+            stage = Path(args[1])
+            archive = stage / "var/cache/apt/archives"
+            if args[-1] == "update":
+                network_updates.append(stage)
+                self.write_signed_indexes(stage / "var/lib/apt/lists-imok")
+            if "--print-uris" in args:
+                plans.append(stage)
+                self.assertTrue((stage / "var/lib/apt/lists-imok/warp_Packages").is_file())
+                return self.signed_listing(*[(n, len(v), hashes[n]) for n, v in contents.items()])
+            if "--download-only" in args:
+                missing = [n for n in contents if not (archive / n).is_file()]
+                transfers.append(missing)
+                for n in missing:
+                    (archive / n).write_bytes(contents[n])
+                job = m.status()["job"]
+                meter.append((job["bytes_done"], job["bytes_total"]))
+            if "--no-download" in args:
+                self.assertTrue(kw["isolated"])
+                installs.append(stage)
+            return ""
+
+        key = b"mock-public-key"
+        with contextlib.ExitStack() as mocks:
+            mocks.enter_context(patch.object(m, "run", side_effect=apt))
+            fetch_key = mocks.enter_context(patch.object(m, "download", return_value=key))
+            mocks.enter_context(patch.object(m, "KEY_SHA256", hashlib.sha256(key).hexdigest()))
+            mocks.enter_context(patch.object(m.os, "mknod"))
+
+            def check_preparation(stage, plan, **kwargs):
+                self.assertFalse((stage / "var/lib/cloudflare-warp").exists())
+                self.assertFalse((stage / "etc/machine-id").exists())
+                return original(stage, plan, **kwargs)
+
+            original = m.upgrade_copy
+            with patch.object(m, "upgrade_copy", side_effect=check_preparation):
+                m.prefetch_upgrade()
+            self.assertEqual(m.fingerprint(root), before)
+            self.assertEqual(installs, [])
+            self.assertEqual(transfers, [[warp, dep]])
+            self.assertEqual(meter, [(4106, 4106)])
+            valid_stage = self.base / (".runtime-stage-" + "b" * 32)
+            m.copy_runtime(root, valid_stage)
+            plan = {"version": version, "candidate": checked["candidate"]}
+            m.upgrade_copy(valid_stage, plan)
+            self.assertEqual(transfers, [[warp, dep]], "fresh prefetch must install fully offline")
+            self.assertEqual(len(network_updates), 1)
+            self.assertEqual(fetch_key.call_count, 1)
+            saved = self.base / "runtime-upgrade-downloads"
+            (saved / dep).write_bytes(b"tampered!!")
+            stage = self.base / (".runtime-stage-" + "a" * 32)
+            m.copy_runtime(root, stage)
+            m.upgrade_copy(stage, {"version": version, "candidate": checked["candidate"]})
+            self.assertEqual(transfers, [[warp, dep], [dep]])
+            self.assertEqual(installs, [valid_stage, stage])
+            self.assertEqual(len(plans), 3)
+            self.assertEqual(
+                len(network_updates), 1, "a corrupt package needs only a package download"
+            )
+            self.assertEqual(fetch_key.call_count, 1)
+            # Corrupt indexes cannot authorize even a complete set of cached .deb files.
+            (saved / "verified-lists/warp_Packages").write_bytes(b"corrupt")
+            offline_stage = self.base / (".runtime-stage-" + "c" * 32)
+            m.copy_runtime(root, offline_stage)
+            with patch.object(m, "run", side_effect=ControlError("offline")) as blocked:
+                with self.assertRaisesRegex(ControlError, "offline"):
+                    m.upgrade_copy(offline_stage, plan)
+                self.assertTrue(
+                    all(call.args[0][-1] == "update" for call in blocked.call_args_list)
+                )
+                self.assertGreater(blocked.call_count, 0)
+            self.assertEqual(fetch_key.call_count, 2)
+            self.assertEqual(m.fingerprint(root), before)
+            self.assertFalse(list(self.base.glob(".runtime-prepare-*")))
 
     def test_first_install_stages_and_never_starts_a_service(self):
         source = self.runtime(self.folder / "source", identity=False)

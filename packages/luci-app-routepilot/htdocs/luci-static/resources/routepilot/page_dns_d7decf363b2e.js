@@ -9,15 +9,121 @@ return baseclass.extend({
     dnsCacheCard,
     dnsTestCard,
     bootstrapCard,
-    lanDnsCard
+    lanDnsCard,
+    draftNotice
   ) {
     return centerGroup('dns', _('DNS'), null, [
       E('div', { class: 'imok-settings-pair imok-dns-settings' }, [
-        panel(_('DNS 配置'), null, [fields('dns'), lanDnsCard]),
+        panel(_('DNS 配置'), null, [draftNotice, fields('dns'), lanDnsCard].filter(Boolean)),
         E('div', { class: 'imok-panel imok-dns-operations' }, [dnsCacheCard, dnsTestCard])
       ]),
       bootstrapCard
     ]);
+  },
+  rememberServerDraft: function (win, fields, uci, isCurrent) {
+    // Limit tab storage to the two IPv4 fields and transport. Identity and URLs never enter it.
+    var key = 'imok.dns.servers.v1',
+      store,
+      rows = {};
+    try {
+      store = win.sessionStorage;
+      if (!store) return null;
+      var record = JSON.parse(store.getItem(key) || 'null');
+      if (record && record.until > Date.now() && record.until <= Date.now() + 1800000)
+        rows = record.fields || {};
+    } catch (_) {
+      return null;
+    }
+    var options = [fields.domesticDns, fields.foreignDns, fields.transportOption];
+    var baseline = {};
+    function readSaved() {
+      options.forEach(function (option) {
+        var value = uci.get('routepilot', 'main', option.option);
+        baseline[option.option] = value == null ? option.default : value;
+      });
+    }
+    readSaved();
+    var notice = E('p', { role: 'status' });
+    var discard = E(
+      'button',
+      {
+        type: 'button',
+        class: 'btn',
+        click: function () {
+          options.forEach(function (option) {
+            var widget = option.getUIElement && option.getUIElement('main');
+            if (widget && rows[option.option]) widget.setValue(saved(option));
+          });
+          rows = {};
+          persist();
+        }
+      },
+      _('放弃 DNS 草稿')
+    );
+    var panel = E('div', {}, [notice, discard]);
+    function saved(option) {
+      return baseline[option.option];
+    }
+    function valid(option, value) {
+      return (
+        typeof value === 'string' &&
+        (option === fields.transportOption
+          ? ['tcp', 'udp'].includes(value)
+          : /^[0-9.]{0,15}$/.test(value))
+      );
+    }
+    function persist() {
+      panel.hidden = !Object.keys(rows).length;
+      notice.textContent = panel.hidden
+        ? ''
+        : _('DNS 服务器与传输有未保存草稿，仅在本标签页保留 30 分钟。');
+      try {
+        if (panel.hidden) store.removeItem(key);
+        else store.setItem(key, JSON.stringify({ until: Date.now() + 1800000, fields: rows }));
+      } catch (_) {
+        notice.textContent = _('标签页无法保留草稿，离开前请先保存。');
+      }
+    }
+    function capture() {
+      if (!isCurrent()) return;
+      options.forEach(function (option) {
+        var value = option.formvalue('main');
+        if (value == null) return;
+        if (value !== saved(option) && valid(option, value))
+          rows[option.option] = { saved: saved(option), value: value };
+        else delete rows[option.option];
+      });
+      persist();
+    }
+    var active = {};
+    options.forEach(function (option) {
+      var row = rows[option.option];
+      if (row && row.saved === saved(option) && valid(option, row.value))
+        active[option.option] = row;
+      var render = option.renderWidget.bind(option);
+      option.renderWidget = function (id, index, value) {
+        var draft = rows[option.option];
+        return Promise.resolve(render(id, index, draft ? draft.value : value)).then(
+          function (widget) {
+            ['input', 'change', 'cbi-dropdown-change'].forEach(function (name) {
+              widget.addEventListener(name, capture);
+            });
+            return widget;
+          }
+        );
+      };
+    });
+    rows = active;
+    persist();
+    if (win.addEventListener) win.addEventListener('pagehide', capture, { once: true });
+    return {
+      panel: panel,
+      capture: capture,
+      committed: function () {
+        readSaved();
+        capture();
+      }
+    };
   },
   create: function ({
     base,
@@ -35,7 +141,8 @@ return baseclass.extend({
     uci,
     ui,
     when,
-    getStatus
+    getStatus,
+    serverDraft
   }) {
     var liveDNS = null;
     function bootstrapPreferences(read) {
@@ -274,6 +381,7 @@ return baseclass.extend({
         'tcp';
       function selectAddress() {
         widget.setValue(row.address);
+        if (serverDraft) serverDraft.capture();
         notify(selectedMessage.replace('%s', row.address));
       }
       if (!testedTransport) {
@@ -840,10 +948,10 @@ return baseclass.extend({
     o.cfgvalue = function () {
       return center
         ? _(
-            'AAAA 过滤由“出口与分流”或“设备”页面中的 IPv6 处理方式决定。本插件只代理 IPv4；允许 IPv6 直连会绕过代理规则。'
+            'AAAA 过滤由“出口与分流”或“设备”页面中的 IPv6 处理方式决定。已核验出口可代理全部公网 IPv6，IPv4 分流保持原设置；允许 IPv6 直连会绕过代理规则。'
           )
         : _(
-            'AAAA 是否过滤由“分流设置 / 设备管理”的 IPv6 处理方式决定；本插件仅代理 IPv4，允许 IPv6 直连会绕过所有代理规则。'
+            'AAAA 是否过滤由 IPv6 处理方式决定。已核验出口可代理全部公网 IPv6，IPv4 分流保持原设置；允许 IPv6 直连会绕过代理规则。'
           );
     };
     return {

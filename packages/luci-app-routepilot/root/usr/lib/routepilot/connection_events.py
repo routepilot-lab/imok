@@ -33,7 +33,8 @@ def record(run, stream, event):
                     and all(rows[-1].get(key) == value for key, value in event.items())
                 ):
                     return
-            history[stream] = (rows + [dict(event, time=int(time.time()))])[-LIMIT:]
+            limit = 336 if stream == "memory" else LIMIT
+            history[stream] = (rows + [dict(event, time=int(time.time()))])[-limit:]
             atomic(path, json.dumps(history), 0o644)
     except OSError:
         pass  # History is diagnostic and must never interrupt the firewall.

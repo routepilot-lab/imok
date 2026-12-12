@@ -94,7 +94,7 @@ class IPv6ChoiceTests(unittest.TestCase):
             )
 
     def test_invalid_main_and_enabled_device_enums_are_rejected(self):
-        for value in ["proxy", "", None, ["block"]]:
+        for value in ["invalid-proxy", "", None, ["block"]]:
             self.cfg["main"]["ipv6_mode"] = value
             with self.assertRaises(ValueError):
                 self.compile()

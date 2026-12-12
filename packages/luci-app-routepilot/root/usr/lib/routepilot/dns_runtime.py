@@ -64,9 +64,18 @@ def current_context(status, state, now=None):
     )
 
 
+def _load_domain_set(entries=None, file_path=None):
+    if file_path:
+        text = Path(file_path).read_text()
+        return frozenset(line for line in text.splitlines() if line)
+    if not entries:
+        return frozenset()
+    return entries if isinstance(entries, frozenset) else frozenset(entries)
+
+
 class DNSRuntime:
     def __init__(self, spec, control=CONTROL, state=STATE):
-        from native import block_aaaa_for, write_sets
+        from native import block_aaaa_for, ipv6_proxy_for, write_sets
         from dns_classification import ClassificationWriter
 
         self.control_path, self.state_path = Path(control), Path(state)
@@ -90,6 +99,37 @@ class DNSRuntime:
         raw_policies = spec.get("policies", [])
         if not 1 <= len(raw_policies) <= 8:
             raise ValueError("DNS policy count outside supported range")
+        shared_china = _load_domain_set(
+            spec.get("china_domains"), spec.get("china_domains_file")
+        )
+        shared_direct = _load_domain_set(spec.get("custom_direct_domains"))
+        shared_proxy = _load_domain_set(spec.get("custom_proxy_domains"))
+        shared_modes = {
+            mode: _load_domain_set(entries)
+            for mode, entries in (spec.get("domain_rules") or {}).items()
+        }
+        for mode, file_path in (spec.get("domain_rule_files") or {}).items():
+            shared_modes[mode] = _load_domain_set(file_path=file_path)
+        memo = {}
+
+        def dedup_set(value):
+            if isinstance(value, frozenset):
+                return value
+            key = id(value)
+            if key not in memo:
+                memo[key] = _load_domain_set(value)
+            return memo[key]
+
+        if "china_domains" in spec:
+            memo[id(spec["china_domains"])] = shared_china
+        if "custom_direct_domains" in spec:
+            memo[id(spec["custom_direct_domains"])] = shared_direct
+        if "custom_proxy_domains" in spec:
+            memo[id(spec["custom_proxy_domains"])] = shared_proxy
+        for mode, entries in (spec.get("domain_rules") or {}).items():
+            if mode in shared_modes:
+                memo[id(entries)] = shared_modes[mode]
+
         for index, raw in enumerate(raw_policies):
             policy = dict(raw)
             for key, default in (
@@ -99,13 +139,27 @@ class DNSRuntime:
             ):
                 policy.setdefault(key, spec.get(key, default))
             policy["block_aaaa"] = block_aaaa_for(raw, spec)
-            for key in (
-                "custom_direct_domains",
-                "custom_proxy_domains",
-                "china_domains",
-                "mode_domains",
-            ):
-                policy[key] = frozenset(policy.get(key, []))
+            policy["ipv6_proxy"] = ipv6_proxy_for(raw)
+            policy["custom_direct_domains"] = (
+                dedup_set(raw["custom_direct_domains"])
+                if "custom_direct_domains" in raw
+                else shared_direct
+            )
+            policy["custom_proxy_domains"] = (
+                dedup_set(raw["custom_proxy_domains"])
+                if "custom_proxy_domains" in raw
+                else shared_proxy
+            )
+            policy["china_domains"] = (
+                dedup_set(raw["china_domains"])
+                if "china_domains" in raw
+                else shared_china
+            )
+            policy["mode_domains"] = (
+                dedup_set(raw["mode_domains"])
+                if "mode_domains" in raw
+                else shared_modes.get(policy.get("mode"), frozenset())
+            )
             policy["_cache_lock"], policy["_stats_lock"] = threading.Lock(), threading.Lock()
             policy["_cache_epoch"], policy["_stats"] = 0, {}
             policy["_classification_at_send"] = self.classifier is not None

@@ -59,8 +59,9 @@ const rpc = {
   };
  }
 };
-const View = new Function('window','document','view','form','uci','fs','ui','poll','network','rpc','dom','L','E','_','feedback',...Object.keys(pageModules),source)(
- {location,crypto:require('node:crypto').webcrypto}, {get activeElement(){return activeElement;},getElementById(id){return lastMapNode&&lastMapNode.find(e=>e.attrs.id===id);},createElementNS(ns,tag){return E(tag);}}, Base, {Map},uci,mockedFS,ui, {add(fn){tick=fn;}}, {}, rpc, {}, {url(p){return '/'+p;},resource(){return '';}},E,s=>s,feedback,...Object.values(pageModules));
+const viewTimers={setTimeout:require('node:timers').setTimeout,clearTimeout:require('node:timers').clearTimeout};
+const View = new Function('window','document','view','form','uci','fs','ui','poll','network','rpc','dom','L','E','_','feedback','setTimeout','clearTimeout',...Object.keys(pageModules),source)(
+ {location,crypto:require('node:crypto').webcrypto}, {get activeElement(){return activeElement;},getElementById(id){return lastMapNode&&lastMapNode.find(e=>e.attrs.id===id);},createElementNS(ns,tag){return E(tag);}}, Base, {Map},uci,mockedFS,ui, {add(fn){tick=fn;}}, {}, rpc, {}, {url(p){return '/'+p;},resource(){return '';}},E,s=>s,feedback,(fn,ms)=>{const timer=viewTimers.setTimeout(fn,ms);if(timer&&timer.unref)timer.unref();return timer;},id=>viewTimers.clearTimeout(id),...Object.values(pageModules));
 assert.ok(View.prototype instanceof Base);
 const exitView = new View(), netA='11111111-1111-4111-8111-111111111111', netB='abcdefab-abcd-4abc-8abc-abcdefabcdef';
 const directory={available:true,read_at:Date.now(),last_success_at:Date.now(),networks:[{id:netA,name:'任意名称'},{id:netB,name:'任意名称',is_default:true}]};
@@ -87,6 +88,12 @@ assert.equal(exitView.exitOptions(netB.toUpperCase(),{},directory)[1].value,netB
  assert.equal(advanced.find(e=>e.attrs['data-setup-stage']).attrs['data-setup-stage'],'connecting');
  assert.equal(advanced.find(e=>e.attrs.class==='imok-panel rp-account-setup').open,false);
  assert.ok(advanced.textContent.includes('正在检查账户'));assert.ok(!advanced.textContent.includes(netA));
+ assert.ok(advanced.querySelector('[id="cbi-routepilot-main-warp_memory_recovery"]'),'memory recovery is visible on the account page');
+ assert.equal(lastMap.children[0].children.find(o=>o.option==='warp_memory_recovery').default,'1');
+ assert.ok(advanced.querySelector('[id="cbi-routepilot-main-warp_daily_rebuild"]'));
+ const daily=lastMap.children[0].children.find(o=>o.option==='warp_daily_rebuild');
+ assert.equal(daily.default,'1');
+ assert.equal(daily.rmempty,false,'disabling the default-on schedule persists an explicit zero');
  const account=lastMap.children[0].children.find(o=>o.option==='_account_check');
  const refresh=account.onclick();await new Promise(setImmediate);directoryReply({code:0,stdout:JSON.stringify(directory)});await refresh;
  assert.equal(advanced.find(e=>e.attrs['data-step']==='auth').attrs['data-state'],'success');
@@ -315,9 +322,10 @@ assert.equal(exitView.exitOptions(netB.toUpperCase(),{},directory)[1].value,netB
  assert.doesNotMatch(summary.textContent,/请完成邮箱登录/);
  directoryReply({code:0,stdout:JSON.stringify(directory)});await new Promise(setImmediate);
  assert.match(summary.textContent,/分流尚未开启；已读到 2 个账户网络（未验证连通性）/);
- assert.match(summary.textContent,/WARP 已注册/);
+ assert.match(summary.textContent,/本机有 WARP 注册记录/);
  // Real load -> render migration: legacy URLs retain behavior through the canonical center.
- for(const [alias,group] of Object.entries({basic:'basic',devices:'devices',dns:'dns',diagnostics:'dns',advanced:'advanced',workers:'workers'})){
+ location.pathname='/admin/services/routepilot/diagnostics';await new View().load();assert.equal(legacyReplacement,'/admin/services/routepilot/overview#imok-runtime-diagnostics');
+ for(const [alias,group] of Object.entries({basic:'basic',devices:'devices',dns:'dns',advanced:'advanced',workers:'workers'})){
   location.pathname='/admin/services/routepilot/'+alias;legacyReplacement='';const instance=new View();const loaded=await instance.load();const node=await instance.render(loaded);
   const section={basic:'routing',advanced:'account',devices:'devices',dns:'dns',workers:'workers'}[group];assert.equal(legacyReplacement,'/admin/services/routepilot/cloudflare/'+section);assert.ok(!node.textContent.includes('[object Object]'),'nested children must not stringify into the page');assert.equal(node.attrs['data-page'],section);assert.ok(node.find(e=>e.attrs.id==='rp-center-'+group));
  }

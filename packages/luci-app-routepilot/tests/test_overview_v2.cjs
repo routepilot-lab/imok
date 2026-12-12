@@ -17,6 +17,15 @@ const cases=String.raw`
  current={...current,backend:'masque',protocol:'MASQUE',scope:'lan',devices:[{}],state:'running',time:Date.now()/1000};config.enabled='1';config.apply_nonce=current.applied_nonce;
  const before=JSON.stringify(config),node=await new View().render([null,null,[],directory,null,{nodes:[]},null,{package:'preview'}]);await new Promise(setImmediate);await tick();
  const facts=node.find(e=>e.attrs.class==='imok-overview-facts');assert.ok(facts);assert.ok(facts.textContent.includes('MASQUE'));assert.ok(facts.textContent.includes('当前配置已确认应用'));
+ const coloRow=facts.find(e=>e.tag==='div'&&e.children[0]?.textContent==='Cloudflare 接入数据中心（Colo）');
+ assert.ok(coloRow);const colo=coloRow.children[1];
+ const connected={...current,warp_colo:'SJC'};
+ for(const [change,want] of [
+  [{},'SJC · 圣何塞'],[{warp_colo:'ZRH'},'ZRH'],[{warp_colo:null},'未确认'],
+  [{warp_colo:'<invalid>'},'未确认'],[{tunnel_status:'unknown'},'未确认'],
+  [{backend:'worker'},'—'],[{state:'recovering'},'—'],[{time:Date.now()/1000-120},'—']
+ ]){current={...connected,...change};await tick();assert.equal(colo.textContent,want);}
+ current=connected;await tick();
  assert.equal(JSON.stringify(config),before,'render/poll never saves configuration');assert.deepEqual(powerCalls,[]);
  assert.ok(node.textContent.includes('可能远低于实际用量'));assert.ok(node.textContent.includes('30 B'));assert.ok(node.textContent.includes('300 B'));assert.ok(node.textContent.includes('70 B'));assert.ok(node.textContent.includes('700 B'));
  const chart=node.querySelector('.rp-week-chart');
@@ -39,10 +48,10 @@ const cases=String.raw`
  assert.equal(node.find(e=>e.tag==='p'&&e.textContent.includes('连接已恢复 / 已运行')),oldEvent,'guard changes preserve connection history');
  const currentDay=traffic.days[traffic.today];
  traffic={...traffic,days:{[traffic.today]:{bytes:{...currentDay.bytes,proxy_up:12,proxy_down:18}}}};
- connectionEvents=[firstEvent,{state:'error',time:Date.now()/1000}];
+ connectionEvents=[firstEvent,{state:'error',time:Date.now()/1000,cause:'memory_recovery',warp_memory:{anon_kib:516096,available_kib:40960}}];
  await tick();
  assert.ok(chart.children.at(-1).attrs.title.includes('代理上传 12 B'),'same combined total can have changed upload/download labels');
- assert.ok(node.find(e=>e.tag==='p'&&e.textContent.includes('连接异常')));
+ assert.ok(node.find(e=>e.tag==='p'&&e.textContent.includes('连接异常')&&e.textContent.includes('持续内存压力')&&e.textContent.includes('504 MiB')&&e.textContent.includes('40 MiB')));
  const validDate=traffic.today;
  traffic={...traffic,today:'2026-02-30'};
  await tick();
@@ -59,10 +68,19 @@ const cases=String.raw`
  test={...test,finished_at:Date.now()/1000-301};await tick();
  assert.equal(summary.textContent,'待确认');assert.match(node.textContent,/历史结果已过期/);
  test={...test,finished_at:Date.now()/1000};
- test={...test,results:test.results.map(r=>r.id==='baidu'?{...r,state:'failed'}:r)};await tick();
- assert.equal(summary.textContent,'部分可用');assert.ok(node.textContent.includes('隧道已连接'));
- assert.ok(node.textContent.includes('百度（直连）'));
- assert.ok(facts.textContent.includes('所测网站存在失败'),'a direct website failure is reflected even when all proxy sites pass');
+ current={...current,protocol:'WireGuard'};
+ const healthySites=test.results;
+ test={...test,results:healthySites.map(r=>r.id==='baidu'?{...r,state:'failed',message:'超时'}:r)};await tick();
+ assert.equal(summary.textContent,'直连检测异常');assert.ok(node.textContent.includes('隧道已连接'));
+ assert.ok(node.textContent.includes('代理检测通过，直连检测有异常 · 百度（直连）'));
+ assert.ok(facts.textContent.includes('代理检测通过，直连检测有异常'));
+ test={...test,results:healthySites.map(r=>r.id==='taobao'?{...r,state:'restricted'}:r)};await tick();
+ assert.equal(summary.textContent,'直连检测异常');
+ assert.ok(node.textContent.includes('代理检测通过，直连检测有异常 · 淘宝（直连）'));
+ test={...test,results:healthySites.map(r=>r.id==='google'?{...r,state:'failed'}:r)};await tick();
+ assert.equal(summary.textContent,'部分可用');
+ assert.ok(node.textContent.includes('部分网站检测失败 · Google（代理）'));
+ test={...test,results:healthySites};
  current={...current,tunnel_status:'unknown',tunnel_warning:'当前客户端版本可能不受支持'};await tick();
  assert.ok(node.querySelector('.rp-status-badge').textContent.includes('客户端状态无法识别'));
  assert.ok(!node.querySelector('.rp-status-badge').textContent.includes('已连接'));
@@ -80,11 +98,11 @@ const cases=String.raw`
  off.attrs.click();await new Promise(setImmediate);
  current={...current,state:'disabled',applied_nonce:'power-1',time:Date.now()/1000-50};
  await tick();
- assert.match(node.querySelector('.rp-status-badge').textContent,/正在启动隧道/);
+ assert.match(node.querySelector('.rp-status-badge').textContent,/状态未知/);
  const startedAt=Date.now;
  Date.now=()=>startedAt()+57000;
  try { await tick(); } finally { Date.now=startedAt; }
- assert.match(node.querySelector('.imok-switch-feedback').textContent,/仍在启动/);
+ assert.match(node.querySelector('.imok-switch-feedback').textContent,/尚未收到切换确认/);
  current={...current,state:'error',message:'测试出口尚未验证',time:Date.now()/1000,attempted_nonce:'power-2'};
  await tick();
  assert.match(node.querySelector('.imok-switch-feedback').textContent,/开启失败/);
@@ -138,7 +156,7 @@ const cases=String.raw`
   await new Promise(setImmediate);await tick();
   const power=overview.find(e=>e.attrs.id==='imok-power');
   assert.equal(power.textContent,'结束登录准备','saved preparation remains cancellable without WARP or a runtime status file');
-  assert.equal(overview.find(e=>e.tag==='a'&&e.textContent==='前往启用').hidden,true);
+  assert.ok(!overview.find(e=>e.tag==='a'&&e.textContent==='前往启用'&&!e.hidden));
   const callsBefore=powerCalls.length;
   power.attrs.click();
   await new Promise(setImmediate);

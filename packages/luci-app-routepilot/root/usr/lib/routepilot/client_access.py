@@ -1033,7 +1033,10 @@ def portable_wireguard(row):
 
 
 def export(payload):
-    if set(payload) != {"id", "confirm"} or payload["confirm"] is not True:
+    if (
+        set(payload) not in ({"id", "confirm"}, {"id", "confirm", "trial_port"})
+        or payload["confirm"] is not True
+    ):
         raise ClientError("请确认此导出包含客户端私钥")
     with locked():
         doc = load()
@@ -1043,8 +1046,15 @@ def export(payload):
         if not network_ready(row):
             raise ClientError("请先同步并选择此客户端的出口；默认或未核对的网络不能导出")
         wireguard = client_protocol(row) == "wireguard"
-        uri = portable_wireguard(row) if wireguard else portable_uri(row)
-        filename = "imok-client-" + row["id"][:8] + (".conf" if wireguard else ".txt")
+        exported = row
+        suffix = ""
+        if "trial_port" in payload:
+            # One export only. The saved profile and subscription stay on their original port.
+            cfg = settings(dict(row["settings"], port=payload["trial_port"]), client_protocol(row))
+            suffix = "-udp-" + str(cfg["port"])
+            exported = dict(row, settings=cfg, name=row["name"] + suffix)
+        uri = portable_wireguard(exported) if wireguard else portable_uri(exported)
+        filename = "imok-client-" + row["id"][:8] + suffix + (".conf" if wireguard else ".txt")
         row["last_exported_at"] = time.time()
         save(doc)
         return dict(

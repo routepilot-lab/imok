@@ -5,24 +5,25 @@
  * 4. Native dialogs and notices
  * 5. Client access
  * 6. WARP installation and maintenance
+ * 7. Grouped controls, client registration and compact navigation
  */
 /* iMOK shared foundation. Font family stays owned by Argon. */
 .rp-layout,
 .imok-dialog,
 .imok-page-actions,
 .imok-notice {
-  --imok-bg: #f6f7f9;
+  --imok-bg: #f4f5f8;
   --imok-surface: #fff;
   --imok-surface-subtle: #f9fafb;
-  --imok-text: #182230;
-  --imok-text-secondary: #596579;
-  --imok-text-muted: #667085;
+  --imok-text: #1b1c21;
+  --imok-text-secondary: #585e69;
+  --imok-text-muted: #585e69;
   --imok-border: #e4e7ec;
   --imok-control-border: #8b95a5;
-  --imok-accent: #2563eb;
-  --imok-accent-hover: #1d4ed8;
-  --imok-accent-text: #1d4ed8;
-  --imok-accent-bg: #edf3ff;
+  --imok-accent: #075ecf;
+  --imok-accent-hover: #054eaf;
+  --imok-accent-text: #045bc4;
+  --imok-accent-bg: #e7f1ff;
   --imok-chart-proxy-stripe: #5c7edd;
   --imok-chart-direct-stripe: #3e9f90;
   --imok-direct: #0f766e;
@@ -38,9 +39,9 @@
   --imok-neutral: #475467;
   --imok-neutral-bg: #f2f4f7;
   --imok-text-body: 0.9375rem;
-  --imok-text-small: 0.8125rem;
+  --imok-text-small: 0.875rem;
   --imok-text-section: 1rem;
-  --imok-text-title: 1.5rem;
+  --imok-text-title: 1.75rem;
   --imok-text-metric: 2rem;
   --imok-space-1: 0.25rem;
   --imok-space-2: 0.5rem;
@@ -48,9 +49,9 @@
   --imok-space-4: 1rem;
   --imok-space-6: 1.5rem;
   --imok-space-8: 2rem;
-  --imok-radius-control: 0.375rem;
-  --imok-radius-panel: 0.625rem;
-  --imok-radius-dialog: 0.75rem;
+  --imok-radius-control: 0.625rem;
+  --imok-radius-panel: 1.125rem;
+  --imok-radius-dialog: 1.25rem;
   --imok-shadow-dialog: 0 0.5rem 2rem #1822301a;
   --imok-duration: 140ms;
   --imok-focus: 2px solid var(--imok-accent);
@@ -64,18 +65,18 @@
 /* The marker records Argon's effective mode, including its forced light/dark setting. */
 [data-imok-theme='dark'] :is(.rp-layout, .imok-dialog, .imok-page-actions, .imok-notice) {
   color-scheme: dark;
-  --imok-bg: #1e1e1e;
-  --imok-surface: #25262b;
+  --imok-bg: #101113;
+  --imok-surface: #202124;
   --imok-surface-subtle: #2c2e35;
   --imok-text: #eef0f5;
   --imok-text-secondary: #c1c7d4;
   --imok-text-muted: #a8b0c1;
   --imok-border: #41444f;
   --imok-control-border: #777f92;
-  --imok-accent: #4644b5;
-  --imok-accent-hover: #4b4abb;
-  --imok-accent-text: #b6c2ff;
-  --imok-accent-bg: #303458;
+  --imok-accent: #075ecf;
+  --imok-accent-hover: #054eaf;
+  --imok-accent-text: #84bfff;
+  --imok-accent-bg: #153252;
   --imok-chart-proxy-stripe: #899cfa;
   --imok-chart-direct-stripe: #3c967d;
   --imok-direct: #79d8bc;
@@ -1633,6 +1634,13 @@
   display: block;
   font-weight: 400;
 }
+@container (min-width: 45.01rem) {
+  .imok-device-grid .cbi-section-table .td.cbi-value-field > select {
+    min-width: 0;
+    width: min(15cqi, 100%);
+    max-width: 15cqi;
+  }
+}
 @container (max-width:45rem) {
   .imok-device-grid .cbi-section-table,
   .imok-device-grid .cbi-section-table tbody {
@@ -3130,4 +3138,248 @@
   color: var(--imok-text-muted) !important;
   background: var(--imok-neutral-bg) !important;
   border-color: var(--imok-border) !important;
+}
+
+/* 7. imOK 4. Keep the LuCI shell, native buttons and focus behavior intact. */
+.rp-layout[data-page] .rp-header {
+  align-items: center;
+  gap: .4rem .75rem;
+  margin-bottom: 1.25rem;
+}
+.rp-layout[data-page] .rp-header .rp-brand {
+  display: inline-flex;
+  align-items: center;
+  color: var(--imok-accent-text);
+  font-size: 1rem;
+  letter-spacing: -.02em;
+  padding-inline-end: .75rem;
+  border-inline-end: 1px solid var(--imok-control-border);
+}
+.rp-layout[data-page] .rp-header h2 { font-weight: 700; letter-spacing: -.025em; }
+.rp-layout[data-page] :is(.imok-panel, .rp-overview-hero, .rp-traffic-section, .imok-node-card) {
+  border-radius: var(--imok-radius-panel);
+  box-shadow: 0 2px 6px #14204206;
+}
+.rp-layout[data-page] .rp-section-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem;
+  border: 0;
+  background: var(--imok-neutral-bg);
+  padding: .25rem;
+  border-radius: calc(var(--imok-radius-control) + .25rem);
+}
+.rp-layout[data-page] .rp-section-nav a.btn {
+  flex: 1 1 auto;
+  min-height: 2.75rem;
+  text-align: center;
+  text-decoration: none;
+  color: var(--imok-text-secondary) !important;
+  background: transparent !important;
+  border-color: transparent !important;
+}
+.rp-layout[data-page] .rp-section-nav a.btn[aria-current='page'],
+.rp-layout[data-page] .rp-section-nav a.btn[aria-current='page']:hover {
+  background: var(--imok-surface) !important;
+  color: var(--imok-accent-text) !important;
+  border-color: var(--imok-border) !important;
+  font-weight: 650;
+  box-shadow: 0 1px 4px #16273812;
+}
+.rp-layout[data-page] .rp-section-nav a.btn:hover { text-decoration: underline; }
+.rp-layout[data-page] :is(.imok-form-row, .rp-cloud-field) + :is(.imok-form-row, .rp-cloud-field) {
+  border-top: 1px solid var(--imok-border);
+  padding-block-start: .75rem;
+  margin-block-start: .75rem;
+}
+.rp-layout[data-page] .imok-first-setup {
+  gap: .65rem;
+  font-size: var(--imok-text-body);
+}
+.rp-layout[data-page] .imok-setup-steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: .375rem .75rem;
+  list-style: none;
+  padding: 0;
+  font-size: var(--imok-text-small);
+  counter-reset: setup;
+}
+.rp-layout[data-page] .imok-setup-steps li {
+  display: flex;
+  align-items: baseline;
+  gap: .45rem;
+  counter-increment: setup;
+  overflow-wrap: anywhere;
+}
+.rp-layout[data-page] .imok-setup-steps li::before {
+  content: counter(setup);
+  min-width: 1.45rem;
+  line-height: 1.45rem;
+  text-align: center;
+  border-radius: 50%;
+  background: var(--imok-neutral-bg);
+}
+.rp-layout[data-page] .imok-setup-steps li[aria-current='step']::before {
+  color: var(--imok-on-accent);
+  background: var(--imok-accent);
+}
+.rp-layout[data-page='overview'] .imok-overview-facts {
+  gap: 1rem;
+  margin: 1.25rem 0;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+}
+.rp-layout[data-page='overview'] .imok-overview-facts > [data-fact] {
+  min-width: 0;
+  padding-top: .65rem;
+  border-top: 1px solid var(--imok-border);
+}
+.rp-layout[data-page='overview'] .imok-overview-facts [data-fact='exit'] dd {
+  font-size: 1.125rem;
+  font-weight: 650;
+}
+.rp-layout[data-page='overview'] .imok-first-setup {
+  background: var(--imok-surface-subtle);
+  border-radius: var(--imok-radius-control);
+  padding: 1rem;
+  margin-block: 1rem;
+}
+.rp-layout[data-page='overview'] .imok-overview-main { align-items: start; }
+.rp-layout[data-page='overview'] .imok-overview-main > .rp-traffic-section { align-self: start; }
+@media (min-width: 74rem) {
+  .rp-layout[data-page='overview'] .imok-overview-facts { grid-template-columns: repeat(3,minmax(0,1fr)); }
+}
+.rp-layout[data-page='clients'] .imok-device-picker { display: none; }
+.rp-layout[data-page='clients'] .imok-device-sidebar { padding: 1rem; }
+.rp-layout[data-page='clients'] .imok-client-list { gap: .25rem; }
+.rp-layout[data-page='clients'] .imok-client-list button.imok-client-item {
+  border: 1px solid transparent;
+  border-radius: .875rem;
+  grid-template-columns: minmax(0,1fr) auto;
+  background: var(--imok-surface);
+  color: var(--imok-text);
+  padding: .8rem .9rem;
+}
+.rp-layout[data-page='clients'] .imok-client-item > * { grid-column: 1; min-width: 0; }
+.rp-layout[data-page='clients'] .imok-client-item::after {
+  content: '';
+  width: .45rem;
+  height: .45rem;
+  border-top: 2px solid currentColor;
+  border-right: 2px solid currentColor;
+  transform: rotate(45deg);
+  grid-area: 1 / 2 / 4 / 3;
+  align-self: center;
+}
+.rp-layout[data-page='clients'] .imok-client-list button.imok-client-item[aria-pressed='true'] {
+  color: var(--imok-accent-text) !important;
+  background: var(--imok-accent-bg) !important;
+}
+.rp-layout[data-page='clients'] .imok-client-list button.imok-client-item:hover {
+  border-color: var(--imok-accent-text);
+}
+.rp-layout[data-page='clients'] .imok-client-list strong { font-weight: 650; }
+.rp-layout[data-page='clients'] .imok-client-facts > div { border-top: 1px solid var(--imok-border); padding-top: .5rem; }
+.rp-layout[data-page='clients'] .imok-client-detail .btn.cbi-button-action:not(:disabled),
+.rp-layout[data-page='clients'] .rp-header .btn.cbi-button-action:not(:disabled),
+.imok-dialog.imok-client-dialog .btn.cbi-button-action:not(:disabled) {
+  color: var(--imok-on-accent) !important;
+  background: var(--imok-accent) !important;
+  border-color: transparent !important;
+}
+.imok-dialog.imok-client-dialog {
+  box-sizing: border-box;
+  padding: clamp(1rem, 3vw, 1.75rem);
+  color: var(--imok-text);
+  background: var(--imok-surface);
+  border-radius: var(--imok-radius-dialog) !important;
+  overflow-wrap: anywhere;
+}
+.imok-client-dialog .imok-email-flow { display: grid; gap: .65rem; min-width: 0; }
+.imok-client-dialog .imok-email-source a.btn {
+  color: var(--imok-accent-text) !important;
+  background: var(--imok-accent-bg) !important;
+  border-color: transparent !important;
+}
+.imok-client-dialog .imok-email-flow .imok-client-field,
+.imok-client-dialog .imok-email-flow p { margin: 0; }
+.imok-dialog.imok-client-dialog .rp-backup-actions {
+  position: sticky;
+  bottom: -1px;
+  z-index: 1;
+  background: var(--imok-surface);
+  border-top: 1px solid var(--imok-border);
+  padding-block: .75rem;
+}
+.imok-client-dialog :is(input, textarea, select, summary) { scroll-margin-block: 1rem 6rem; }
+@media (max-height: 520px) {
+  .imok-dialog.imok-client-dialog .rp-backup-actions { position: static; }
+}
+.imok-client-dialog .imok-email-flow > * { min-width: 0; margin: 0; }
+.imok-client-dialog .imok-steps {
+  list-style: none;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .375rem;
+  font-size: var(--imok-text-small);
+  color: var(--imok-text-secondary);
+}
+.imok-client-dialog .imok-steps li { display: flex; align-items: center; gap: .375rem; color: var(--imok-text-secondary); }
+.imok-client-dialog .imok-steps span {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  width: 1.6rem;
+  height: 1.6rem;
+  background: var(--imok-neutral-bg);
+}
+.imok-client-dialog .imok-steps [aria-current='step'] { color: var(--imok-accent-text); font-weight: 650; }
+.imok-client-dialog .imok-steps [aria-current='step'] span { background: var(--imok-accent); color: var(--imok-on-accent); }
+.imok-client-dialog :is(.imok-email-source,.imok-port-saved) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem .75rem;
+  align-items: center;
+  justify-content: space-between;
+}
+.imok-client-dialog .imok-copy-help {
+  background: var(--imok-accent-bg);
+  color: var(--imok-text);
+  border-radius: var(--imok-radius-control);
+  padding: .8rem 1rem;
+}
+.imok-client-dialog .imok-copy-help p.rp-help { color: var(--imok-text); margin: .3rem 0 0; }
+.imok-client-dialog .imok-format-example summary { color: var(--imok-accent-text); cursor: pointer; }
+.imok-client-dialog .imok-format-example code { white-space: normal; word-break: break-all; color: var(--imok-text); background: var(--imok-neutral-bg); }
+.imok-client-dialog .imok-format-hint { color: var(--imok-success); }
+.imok-client-dialog textarea[aria-invalid='true'] { border: 1px solid var(--imok-danger) !important; }
+.imok-client-dialog .imok-port-saved { border-bottom: 1px solid var(--imok-border); padding-block: .75rem; }
+:is(.rp-layout,.imok-dialog,.imok-page-actions) .btn:not(:disabled):active { filter: brightness(.9); }
+@media (max-width: 46rem) {
+  .rp-layout[data-page='clients'] .imok-device-sidebar:not(:has(.imok-client-empty, [role='alert'])) { display: none; }
+  .rp-layout[data-page='clients'] select.imok-device-picker {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    background-color: var(--imok-surface);
+    color: var(--imok-text);
+  }
+  .rp-layout[data-page] .rp-section-nav { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .rp-layout[data-page^='rules'] .rp-section-nav { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .rp-layout[data-page] .rp-section-nav a.btn { padding: .4rem .15rem; font-size: .875rem; overflow-wrap: anywhere; }
+  .rp-layout[data-page] .rp-header h2 { font-size: 1.4rem; }
+  .rp-layout[data-page] :is(.imok-panel,.rp-overview-hero,.rp-traffic-section,.imok-node-card) { padding: 1rem; }
+  .rp-layout[data-page] .rp-page-content { gap: 1rem; }
+  .imok-client-dialog .imok-steps li { flex-direction: column; text-align: center; }
+  .imok-client-dialog .imok-email-source .btn { width: 100%; }
+}
+@media (max-width: 48rem), (pointer: coarse) {
+  :is(.rp-layout[data-page],.imok-dialog,.imok-page-actions) :is(.btn, .cbi-button, summary, select, input[type='text'], input[type='password'], input[type='number']) {
+    min-height: 44px;
+  }
+  :is(.rp-layout[data-page],.imok-dialog,.imok-page-actions) summary { align-content: center; }
+  :is(.rp-layout[data-page],.imok-dialog) :is(input[type='text'], input[type='password'], textarea, select) { font-size: max(1rem,16px); }
 }

@@ -212,6 +212,35 @@ async function assertLatestInstallError(noRuntime) {
  await find(page,'备份并升级').click();confirm=find(c.dlg,'备份并升级');const ack=nodes(c.dlg).find(e=>e.tag==='input');ack.checked=true;ack.handlers.change();assert.equal(confirm.disabled,false);
  await Promise.all([confirm.click(),confirm.click()]);assert.equal(c.calls.filter(v=>v[1][0]==='execute').length,1,'No duplicate upgrade submission');
  assert.equal(JSON.parse(c.writes.at(-1)[1]).payload.confirmation,'CONFIRM');assert.ok(page.textContent.includes('模拟请求执行中'));
+ // A delayed execute reply must not pin the confirmation dialog or hide a completed worker.
+ const delayed=setup(), delayedPage=delayed.render(), originalExec=delayed.rpc.exec.bind(delayed.rpc);
+ let dispatched;
+ const sent=new Promise(resolve=>{ dispatched=resolve; });
+ delayed.rpc.exec=(file,args)=>{
+   if(args[0]!=='execute') return originalExec(file,args);
+   dispatched();
+   return new Promise(()=>{});
+ };
+ await find(delayedPage,'备份并升级').click();
+ const agree=nodes(delayed.dlg).find(n=>n.tag==='input');
+ agree.checked=true;agree.handlers.change();
+ const finished=find(delayed.dlg,'备份并升级').click();
+ await sent;
+ assert.ok(!delayed.doc.body.classList.contains('modal-overlay-active'));
+ const id=JSON.parse(delayed.writes.at(-1)[1]).request_id;
+ delayed.setData({...fixture(),job:{state:'success',request_id:'old',message:'旧任务'}});
+ await delayed.poll();
+ assert.ok(!delayedPage.textContent.includes('旧任务'));
+ delayed.setStatusError('temporary');await delayed.poll();delayed.setStatusError(null);
+ delayed.setData({...fixture(),job:{state:'failed',request_id:id,phase:'verify_install',message:'现用 WARP 软件包已变化'}});
+ await delayed.poll();
+ await Promise.race([finished,new Promise((_,reject)=>{setTimeout(()=>reject(Error('Missing worker acknowledgement')),1000);})]);
+ assert.ok(delayedPage.textContent.includes('上次维护未完成'));
+ assert.ok(delayedPage.textContent.includes('现用 WARP 软件包已变化'));
+ const prepare=setup();
+ await find(prepare.render(),'提前下载更新包和依赖').click();
+ assert.deepEqual(prepare.calls.filter(([,args])=>args[0]==='execute'),[]);
+ assert.equal(prepare.calls.filter(([,args])=>args[0]==='prefetch-upgrade').length,1);
  const check=setup(),checkPage=check.render();await find(checkPage,'检查更新').click();assert.equal(check.calls.filter(v=>v[1][0]==='check').length,1);assert.ok(!checkPage.textContent.includes('正在提交版本检查'),'Accepted check must clear its transient submitting message');
  const unverified=setup();unverified.setData({...fixture(),cli_version_verified:false});
  assert.ok(unverified.render().textContent.includes('此版本的 warp-cli 输出尚未验证'));

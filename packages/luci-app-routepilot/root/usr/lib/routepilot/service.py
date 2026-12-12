@@ -5,6 +5,7 @@ import ipaddress
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import time
@@ -20,12 +21,20 @@ from masque_config import (
 from mplane import Plane, cli, fw4_remove, net
 from native import NativeDNS
 from egress_guard import Guard
+from ipv6_plane import (
+    PEER_ADDRESS as IPV6_PEER,
+    proxy_selectors as ipv6_proxy_selectors,
+    require_lan_ipv6,
+    clear_selected_conntrack as clear_ipv6_conntrack,
+)
+
+IPV6_OWNER = RUN / "ipv6-routing-owner"
 from dns_runtime import classification_control
 from domain_sets import classification_fingerprints, migration_commands
 from worker_backend import WorkerLineFailure, WorkerPlane
 
 from rules_update import finish_interrupted_update
-from warp_cli import TunnelStatus, UnknownTunnelStatus, read_status
+from warp_cli import TunnelPending, TunnelStatus, UnknownTunnelStatus, read_status
 from warp_bootstrap_dns import FIELDS as WARP_DNS_FIELDS
 
 FALLBACK_MESSAGE = {
@@ -39,8 +48,33 @@ UNKNOWN_PROBE_SECONDS = 4
 UNKNOWN_STATUS_SECONDS = 300
 GUARDED_STATUS_TIMEOUT = 2
 UNKNOWN_RENEWAL_RESERVE = 2
+TRANSIENT_PENDING_GRACE = 15
+DNS_STARTUP_SECONDS = 8.0
+DNS_READY_POLL = 0.05
 POLICY_SELECTOR = ("fwmark", f"{MARK:#x}/0xff000000", "lookup", str(TABLE))
 POLICY_RULE = ("from", "all", *POLICY_SELECTOR)
+
+
+def dns_state_ready(run, runtime_id, table_epoch):
+    if not runtime_id:
+        return False
+    try:
+        dns = json.loads((Path(run) / "dns-state.json").read_text())
+        return (
+            isinstance(dns, dict)
+            and dns.get("state") == "running"
+            and dns.get("runtime_id") == runtime_id
+            and (
+                table_epoch is None
+                or (
+                    dns.get("table_epoch") == table_epoch
+                    and not dns.get("classification_paused")
+                )
+            )
+            and -1 <= time.time() - float(dns.get("time", 0)) <= 5
+        )
+    except (OSError, ValueError, TypeError, OverflowError):
+        return False
 
 
 def policy_rules(listing, priority):
@@ -51,18 +85,20 @@ def policy_rules(listing, priority):
     ]
 
 
-def ensure_policy_rule():
-    show = ["ip", "-4", "rule", "show"]
+def ensure_policy_rule(family="-4"):
+    if family not in ("-4", "-6"):
+        raise ValueError("策略路由地址族无效")
+    show = ["ip", family, "rule", "show"]
     listing = command(show).stdout
     current = policy_rules(listing, PRIORITY)
     if current and current != [POLICY_RULE]:
         raise ValueError("专用路由优先级被占用")
     if not current:
-        command(["ip", "-4", "rule", "add", "pref", str(PRIORITY), *POLICY_SELECTOR])
+        command(["ip", family, "rule", "add", "pref", str(PRIORITY), *POLICY_SELECTOR])
         if policy_rules(command(show).stdout, PRIORITY) != [POLICY_RULE]:
             raise RuntimeError("专用策略路由规则未确认，未应用设备接管")
     if POLICY_RULE in policy_rules(listing, LEGACY_PRIORITY):
-        command(["ip", "-4", "rule", "del", "pref", str(LEGACY_PRIORITY), *POLICY_SELECTOR])
+        command(["ip", family, "rule", "del", "pref", str(LEGACY_PRIORITY), *POLICY_SELECTOR])
 
 
 def guard_fallback(guard, direct):
@@ -126,6 +162,19 @@ def preflight(cfg):
     )
     if uci_value("warp_phone.main.enabled") == "1" and selected and legacy not in selected:
         raise ValueError("原手机 WARP 正在启用；本次仅支持对原手机进行替换试用")
+    from masque_config import ipv6_proxy_expected
+    ipv6_requested = bool(ipv6_proxy_selectors(cfg))
+    ipv6_proxy = ipv6_requested and bool(ipv6_proxy_expected(cfg["main"]))
+    if ipv6_proxy:
+        from egress_guard import validate_activation
+        validate_activation()
+        require_lan_ipv6(cfg["main"], command)
+        if not IPV6_OWNER.exists():
+            if command(["ip", "-6", "route", "show", "table", str(TABLE)], check=False).stdout.strip():
+                raise ValueError("IPv6 专用策略路由表被占用")
+            rules6 = command(["ip", "-6", "rule", "show"]).stdout
+            if any(policy_rules(rules6, priority) for priority in (PRIORITY, LEGACY_PRIORITY)):
+                raise ValueError("IPv6 专用路由优先级被占用")
     owned = (RUN / "active-owner").exists()
     if not owned:
         if command(["nft", "list", "table", "inet", "routepilot"], check=False).returncode == 0:
@@ -150,24 +199,70 @@ def waiting_device_message(waiting):
     )
 
 
+_last_routing_digest = None
+
+
 def routing_digest(cfg, directory=None):
-    data = json.loads(json.dumps(cfg))
-    for key in list(data["main"]):
-        if key in ("apply_nonce", "update_nonce", "update_hours", *WARP_DNS_FIELDS) or key.endswith(
-            "_url"
-        ):
-            data["main"].pop(key, None)
-    digest = hashlib.sha256(json.dumps(data, sort_keys=True).encode())
-    for path in sorted((directory if directory is not None else RULES).glob("*.txt")):
-        digest.update(path.read_bytes())
-    return digest.hexdigest()
+    global _last_routing_digest
+    main = {k: v for k, v in cfg["main"].items()
+            if k not in ("apply_nonce", "update_nonce", "update_hours", "warp_memory_recovery",
+                         "warp_daily_rebuild", *WARP_DNS_FIELDS)
+            and not k.endswith("_url")}
+    digest = hashlib.sha256(json.dumps({**cfg, "main": main}, sort_keys=True).encode())
+    paths = sorted((directory if directory is not None else RULES).glob("*.txt"))
+    signature = []
+    for path in paths:
+        st = path.stat()
+        signature.append((path, st.st_dev, st.st_ino, st.st_size, st.st_ctime_ns, st.st_mtime_ns))
+    key = (digest.digest(), signature)
+    if _last_routing_digest is not None and _last_routing_digest[0] == key:
+        return _last_routing_digest[1]
+    # Called under the rule snapshot lock. Keep the original byte-for-byte digest.
+    for path in paths:
+        with path.open("rb") as source:
+            while chunk := source.read(64 * 1024):
+                digest.update(chunk)
+    result = digest.hexdigest()
+    _last_routing_digest = (key, result)
+    return result
 
 
-class TunnelPending(RuntimeError):
-    """Withdraw capture while the existing official client reconnects."""
+def _write_dns_spec(dns_dict):
+    spec = dict(dns_dict)
+    policies = spec.get("policies")
+    if isinstance(policies, list):
+        shared_keys = (
+            "china_domains",
+            "mode_domains",
+            "custom_direct_domains",
+            "custom_proxy_domains",
+        )
+        if "china_domains" not in spec and policies and "china_domains" in policies[0]:
+            spec["china_domains"] = policies[0]["china_domains"]
+        spec["policies"] = [
+            {k: v for k, v in p.items() if k not in shared_keys}
+            for p in policies
+        ]
+    china_domains = spec.pop("china_domains", None)
+    if china_domains is not None:
+        china_file = RUN / "dns-china-domains.txt"
+        atomic(china_file, "\n".join(china_domains) + ("\n" if china_domains else ""), 0o600)
+        spec["china_domains_file"] = str(china_file)
+    domain_rules = spec.pop("domain_rules", None)
+    if domain_rules:
+        rule_files = {}
+        for mode, entries in domain_rules.items():
+            if re.fullmatch(r"[a-z0-9_]{1,16}", str(mode)):
+                mode_file = RUN / f"dns-mode-{mode}.txt"
+                atomic(mode_file, "\n".join(entries) + ("\n" if entries else ""), 0o600)
+                rule_files[mode] = str(mode_file)
+        spec["domain_rule_files"] = rule_files
+    atomic(RUN / "dns.json", json.dumps(spec), 0o600)
 
 
 def clear_dns_redirects():
+    for extra in (RUN / "dns-china-domains.txt", *RUN.glob("dns-mode-*.txt")):
+        extra.unlink(missing_ok=True)
     spec = RUN / "dns.json"
     if not spec.is_file():
         return
@@ -198,12 +293,27 @@ def clear_dns_redirects():
     spec.unlink()
 
 
+def clear_ipv6_dns_redirects():
+    # Owned translated ports identify these flows even after privacy addresses
+    # rotate or a removed device disappears from the neighbor cache.
+    for port in range(12100, 12108):
+        for protocol in ("udp", "tcp"):
+            command([
+                "conntrack", "-D", "-f", "ipv6", "-p", protocol,
+                "--dst-nat", "--dport", "53", "--reply-port-src", str(port),
+            ], check=False, timeout=3)
+
+
 class Service:
     def __init__(self):
         self.backend = "masque"
         self.plane = Plane()
         self.dns = NativeDNS()
         self.egress_guard = Guard()
+        self.ipv6_guard = self.egress_guard.ipv6
+        self.ipv6_exit_ip = ""
+        self.ipv6_proxy_warning = ""
+        self.ipv6_verified_at = 0.0
         self.compiled = None
         self.exit_ip = ""
         self.runtime_id = ""
@@ -211,17 +321,37 @@ class Service:
         self.worker_failed_nonce = None
         self.recovery_started = None
         self.recovery_connect_sent = False
+        self.recovery_reason = None
+        self.connected_since = None
+        self.transient_pending_since = None
+        self.bootstrap_resolv_restored = False
+        self.last_status_check = None
         self.unknown_since = None
         self.expected_exit = ""
         self.verified_exit = None
         self.table_epoch = None
         self.last_fw4_check = None
 
+    def _wait_dns_ready(self, runtime_id, table_epoch, *, timeout=DNS_STARTUP_SECONDS):
+        deadline = time.monotonic() + timeout
+        while True:
+            if not self.dns.alive():
+                raise RuntimeError("独立 DNS 未启动，已撤回设备策略")
+            if dns_state_ready(RUN, runtime_id, table_epoch):
+                return
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise RuntimeError("独立 DNS 监听就绪超时，已撤回设备策略")
+            time.sleep(min(DNS_READY_POLL, remaining))
+
     def note_unknown_status(self):
+        self.connected_since = None
+        self.transient_pending_since = None
         if self.unknown_since is None:
             self.unknown_since = time.monotonic()
         self.recovery_started = None
         self.recovery_connect_sent = False
+        self.recovery_reason = None
 
     def verify_unknown_exit(self, vnet, expected, *, timeout=UNKNOWN_PROBE_SECONDS):
         self.note_unknown_status()
@@ -244,29 +374,58 @@ class Service:
     def tunnel_ready(self):
         guarded = bool(self.egress_guard.selectors)
         state = read_status(cli, timeout=GUARDED_STATUS_TIMEOUT if guarded else None)
+        self.last_status_check = time.monotonic()
         if state is TunnelStatus.UNKNOWN:
             self.note_unknown_status()
             if not guarded and self.compiled:
                 self.verify_unknown_exit(self.compiled["vnet"], self.expected_exit)
             return
         self.unknown_since = None
+        now = self.last_status_check
         if state is TunnelStatus.CONNECTED:
+            if (
+                self.transient_pending_since is not None
+                or self.bootstrap_resolv_restored
+                or getattr(self.plane, "bootstrap_resolv_active", False) is True
+            ) and hasattr(self.plane, "sync_tunnel_resolv"):
+                self.plane.sync_tunnel_resolv()
+            self.bootstrap_resolv_restored = False
+            self.transient_pending_since = None
             self.recovery_started = None
             self.recovery_connect_sent = False
+            self.recovery_reason = None
+            if self.connected_since is None:
+                self.connected_since = now
             return
-        now = time.monotonic()
+        if getattr(self, "ipv6_guard", None) and self.ipv6_guard.active:
+            self.ipv6_guard.block()
+        if guarded:
+            self.egress_guard.block("reconnect")
+        if hasattr(self.plane, "restore_bootstrap_resolv"):
+            self.plane.restore_bootstrap_resolv()
+            self.bootstrap_resolv_restored = True
+        was_established = (
+            self.connected_since is not None or self.transient_pending_since is not None
+        )
+        self.connected_since = None
         if self.recovery_started is None:
             self.recovery_started = now
-        if now - self.recovery_started >= 20:
-            self.recovery_started = None
-            raise RuntimeError("WARP 恢复等待超时，正在重建本插件专用客户端")
+        if self.recovery_reason is None:
+            self.recovery_reason = state
+        # RecoveryWatch in the supervisor owns the shared pending/unknown deadline.
         if state is TunnelStatus.DISCONNECTED and not self.recovery_connect_sent:
             self.recovery_connect_sent = True
             try:
                 cli("connect", check=False)
             except (OSError, RuntimeError, subprocess.TimeoutExpired):
                 pass
-        raise TunnelPending("WARP 暂时中断，等待原客户端自动恢复")
+        if not guarded and self.compiled is not None and was_established:
+            if self.transient_pending_since is None:
+                self.transient_pending_since = now
+            if now - self.transient_pending_since < TRANSIENT_PENDING_GRACE:
+                return
+            self.transient_pending_since = None
+        raise TunnelPending(self.recovery_reason, connect_sent=self.recovery_connect_sent)
 
     def suspend_capture(self, *, protection_reason="reconnect"):
         direct = self.withdraw(protection_reason=protection_reason)
@@ -275,12 +434,46 @@ class Service:
         self.dns.stop()
         self.compiled = None
         self.runtime_id = ""
+        self.transient_pending_since = None
+        self.last_status_check = None
         return direct
+
+    def _remove_ipv6_routes(self):
+        if not IPV6_OWNER.exists():
+            return True
+        for args in (
+            ["ip", "-6", "rule", "del", "pref", str(PRIORITY), *POLICY_SELECTOR],
+            ["ip", "-6", "rule", "del", "pref", str(LEGACY_PRIORITY), *POLICY_SELECTOR],
+            ["ip", "-6", "route", "del", "default", "via", IPV6_PEER, "dev", "rp-host", "table", str(TABLE)],
+            ["ip", "-6", "route", "del", "unreachable", "default", "metric", "4294967295", "table", str(TABLE)],
+        ):
+            command(args, check=False)
+        rules = command(["ip", "-6", "rule", "show"]).stdout
+        routes = command(["ip", "-6", "route", "show", "table", str(TABLE)], check=False).stdout
+        clean = not routes.strip() and not any(
+            POLICY_RULE in policy_rules(rules, priority) for priority in (PRIORITY, LEGACY_PRIORITY)
+        )
+        if clean:
+            IPV6_OWNER.unlink(missing_ok=True)
+        return clean
 
     def withdraw(self, *, protection_reason="capture_stopped"):
         self.egress_guard.block(protection_reason)
+        if getattr(self, "ipv6_guard", None):
+            self.ipv6_guard.block()
+        self.ipv6_exit_ip = ""
+        self.ipv6_verified_at = 0.0
         owner = RUN / "active-owner"
         clean = True
+        if (self.compiled and self.compiled.get("ipv6_proxy")) or (getattr(self, "ipv6_guard", None) and self.ipv6_guard.active) or IPV6_OWNER.exists():
+            try:
+                clear_ipv6_dns_redirects()
+            except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired):
+                clean = False
+        try:
+            clean = self._remove_ipv6_routes() and clean
+        except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired):
+            clean = False
         if owner.exists():
             # Keep the journal until all owned capture resources are verified absent.
             for args in (
@@ -366,9 +559,16 @@ class Service:
         self.compiled = None
         self.table_epoch = None
         self.last_fw4_check = None
+        self.transient_pending_since = None
+        self.last_status_check = None
         return clean
 
     def stop(self, restore=True):
+        self.connected_since = None
+        self.transient_pending_since = None
+        self.bootstrap_resolv_restored = False
+        self.last_status_check = None
+        self.recovery_reason = None
         self.unknown_since = None
         self.verified_exit = None
         self.expected_exit = ""
@@ -437,9 +637,9 @@ class Service:
             pass
         return 1280 - 40
 
-    def install_capture_table(self, compiled, *, exists, old=None, live_dns=False):
+    def install_capture_table(self, compiled, *, exists, old=None, live_dns=False, epoch=None):
         old_epoch = self.table_epoch
-        epoch = uuid.uuid4().hex
+        epoch = epoch or uuid.uuid4().hex
         if live_dns:
             self.egress_guard.block("reconfigure")
             classification_control(RUN, self.runtime_id, old_epoch)
@@ -479,7 +679,14 @@ class Service:
             raise CaptureUnavailable(message, withdrawn=True) from error
 
     def _apply(self, cfg, compiled):
+        self.ipv6_guard.configure(cfg)
         self.egress_guard.block("reconfigure")
+        self.ipv6_guard.block()
+        self.ipv6_proxy_warning = compiled.get("ipv6_proxy_warning", "")
+        self.ipv6_exit_ip = ""
+        self.ipv6_verified_at = 0.0
+        if not compiled.get("ipv6_proxy") and not self._remove_ipv6_routes():
+            raise RuntimeError("IPv6 旧接管路由清理未确认")
         # Validate the complete nft transaction before pausing the original phone policy.
         exists = (
             command(["nft", "list", "table", "inet", "routepilot"], check=False).returncode == 0
@@ -493,6 +700,8 @@ class Service:
         except UnknownTunnelStatus:
             self.note_unknown_status()
             raise
+        if self.backend != "worker":
+            self.bootstrap_resolv_restored = False
         if compiled["nft"].startswith("table inet routepilot {"):
             from masque_config import mss_clamp
 
@@ -519,6 +728,12 @@ class Service:
             raise ValueError("未确认可用的公网出口，断网保护保持阻断")
         if expected and self.exit_ip != expected:
             raise ValueError("实际公网出口不符合所选服务器；未应用新设备策略")
+        if compiled.get("ipv6_proxy"):
+            if self.backend != "masque":
+                raise ValueError("当前备用线路不支持 IPv6 代理")
+            self.plane.prepare_ipv6()
+            self.ipv6_exit_ip = self.plane.probe_ipv6(compiled["ipv6_proxy_expected"])
+            self.ipv6_verified_at = time.monotonic()
         # Never change the original UCI or boot enablement. Pause its runtime only.
         taking_phone = any(
             d["mode"] != "direct"
@@ -544,8 +759,24 @@ class Service:
                 command(["/etc/init.d/warp-phone", "start"])
             (RUN / "phone-paused").unlink()
         old = self.compiled
+        if compiled.get("ipv6_proxy") or (old and old.get("ipv6_proxy")):
+            clear_ipv6_dns_redirects()
         self.dns.stop()
+        (RUN / "dns-state.json").unlink(missing_ok=True)
         try:
+            # Start and confirm the new DNS child has bound all listeners and
+            # published matching runtime_id/table_epoch before switching traffic.
+            epoch = uuid.uuid4().hex
+            runtime_id = uuid.uuid4().hex
+            compiled["dns"]["table_epoch"] = epoch
+            compiled["dns"]["runtime_id"] = runtime_id
+            if self.backend == "worker":
+                compiled["dns"]["proxy_dns_override"] = "https://dns.google/dns-query"
+                for policy in compiled["dns"]["policies"]:
+                    policy["proxy_dns_override"] = compiled["dns"]["proxy_dns_override"]
+            _write_dns_spec(compiled["dns"])
+            self.dns.start(RUN / "dns.json")
+            self._wait_dns_ready(runtime_id, epoch)
             self.plane.forward(compiled["devices"])
             self.last_fw4_check = time.monotonic()
             atomic(RUN / "active-owner", "routepilot devices and route table 51990\n")
@@ -568,23 +799,17 @@ class Service:
             command(
                 ["ip", "-4", "route", "replace", *self.tunnel_route(), "table", str(TABLE)]
             )
-            ensure_policy_rule()
             # fw4 reload triggered by the original service may recreate its table only.
             exists = (
                 command(["nft", "list", "table", "inet", "routepilot"], check=False).returncode == 0
             )
-            self.install_capture_table(compiled, exists=exists, old=old)
-            runtime_id = uuid.uuid4().hex
-            compiled["dns"]["runtime_id"] = runtime_id
-            if self.backend == "worker":
-                compiled["dns"]["proxy_dns_override"] = "https://dns.google/dns-query"
-                for policy in compiled["dns"]["policies"]:
-                    policy["proxy_dns_override"] = compiled["dns"]["proxy_dns_override"]
-            atomic(RUN / "dns.json", json.dumps(compiled["dns"]), 0o600)
-            self.dns.start(RUN / "dns.json")
-            time.sleep(0.5)
-            if not self.dns.alive():
-                raise RuntimeError("独立 DNS 未启动，已撤回设备策略")
+            self.install_capture_table(compiled, exists=exists, old=old, epoch=epoch)
+            ensure_policy_rule()
+            if compiled.get("ipv6_proxy"):
+                atomic(IPV6_OWNER, "routepilot owned IPv6 policy table 51990\n")
+                command(["ip", "-6", "route", "replace", "unreachable", "default", "metric", "4294967295", "table", str(TABLE)])
+                command(["ip", "-6", "route", "replace", "default", "via", IPV6_PEER, "dev", "rp-host", "table", str(TABLE)])
+                ensure_policy_rule("-6")
             self.compiled = compiled
             self.runtime_id = runtime_id
             current_addresses = {d["ip"] for d in compiled["devices"]}
@@ -602,16 +827,24 @@ class Service:
                 command(["conntrack", "-D", "-s", address], check=False)
                 if self.backend != "worker":
                     net(["conntrack", "-D", "-s", address], check=False)
+            if compiled.get("ipv6_proxy"):
+                clear_ipv6_conntrack(compiled["devices"], command, net)
         except Exception:
             if self.backend != "worker":
                 self.stop(restore=False)
             raise
         self.expected_exit = expected
+        self.transient_pending_since = None
+        self.last_status_check = time.monotonic()
+        if state is TunnelStatus.CONNECTED and self.connected_since is None:
+            self.connected_since = self.last_status_check
         if self.backend == "masque" and observed_ip.is_global:
             self.verified_exit = (self.plane, compiled["vnet"], self.exit_ip)
 
     def confirm_egress_ready(self):
-        if not self.egress_guard.selectors:
+        ipv6 = getattr(self, "ipv6_guard", None)
+        ipv6_active = bool(ipv6 and ipv6.active and self.compiled and self.compiled.get("ipv6_proxy"))
+        if not self.egress_guard.selectors and not ipv6_active:
             return
         deadline = None
         if getattr(self, "unknown_since", None) is not None:
@@ -623,34 +856,39 @@ class Service:
             timeout = min(UNKNOWN_PROBE_SECONDS, deadline - now - UNKNOWN_RENEWAL_RESERVE)
             self.verify_unknown_exit(self.compiled["vnet"], self.expected_exit, timeout=timeout)
 
-        try:
-            dns = json.loads((RUN / "dns-state.json").read_text())
-            ready = (
-                isinstance(dns, dict)
-                and dns.get("state") == "running"
-                and self.runtime_id
-                and dns.get("runtime_id") == self.runtime_id
-                and (
-                    getattr(self, "table_epoch", None) is None
-                    or dns.get("table_epoch") == self.table_epoch
-                    and not dns.get("classification_paused")
-                )
-                and -1 <= time.time() - float(dns.get("time", 0)) <= 5
-            )
-        except (OSError, ValueError, TypeError, OverflowError):
-            ready = False
+        ready = dns_state_ready(RUN, self.runtime_id, getattr(self, "table_epoch", None))
         if not ready:
             self.egress_guard.block("dns_not_ready")
+            if ipv6:
+                ipv6.block()
             return False
+        # IPv4 and IPv6 are independent leases: an IPv6-only outage must not
+        # expire a healthy protected IPv4 route.
         if deadline is None:
             self.egress_guard.allow()
-            return True
-
-        try:
-            self.egress_guard.allow(deadline=deadline)
-        except (TimeoutError, subprocess.TimeoutExpired):
-            self.egress_guard.block("reconnect")
-            raise UnknownTunnelStatus() from None
+        else:
+            try:
+                self.egress_guard.allow(deadline=deadline)
+            except (TimeoutError, subprocess.TimeoutExpired):
+                self.egress_guard.block("reconnect")
+                raise UnknownTunnelStatus() from None
+        if ipv6_active:
+            try:
+                ipv6_deadline = min(deadline, ipv6.renewal_deadline()) if deadline is not None else None
+                if deadline is not None or time.monotonic() - self.ipv6_verified_at >= 6 or not self.ipv6_exit_ip:
+                    timeout = 3 if ipv6_deadline is None else min(3, ipv6_deadline - time.monotonic() - UNKNOWN_RENEWAL_RESERVE)
+                    if timeout <= 0:
+                        raise TimeoutError("IPv6 防泄漏续期预算已用尽")
+                    self.ipv6_exit_ip = self.plane.probe_ipv6(self.compiled["ipv6_proxy_expected"], timeout=timeout)
+                    self.ipv6_verified_at = time.monotonic()
+                self.plane.check_ipv6(deadline=ipv6_deadline)
+                ipv6.allow(deadline=ipv6_deadline)
+                self.ipv6_proxy_warning = ""
+            except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired):
+                ipv6.block()
+                self.ipv6_proxy_warning = "IPv6 出口尚未确认，IPv6 保持阻断；IPv4 保留当前线路"
+                self.ipv6_exit_ip = ""
+                return False
         return True
 
     def health(self):
@@ -666,6 +904,7 @@ class Service:
                 self.tunnel_ready()
             if self.unknown_since is None:
                 self.plane.optimize()
+            # Always check forwarding integrity.
             self.check_capture()
         except WorkerLineFailure:
             raise
@@ -705,6 +944,14 @@ class Service:
         expected = self.tunnel_route()
         if not any(row.split()[: len(expected)] == expected for row in routes):
             raise RuntimeError("专用路由已丢失，将撤回 WARP 接管")
+        if self.compiled.get("ipv6_proxy"):
+            rules6 = command(["ip", "-6", "rule", "show"]).stdout
+            if policy_rules(rules6, PRIORITY) != [POLICY_RULE]:
+                raise RuntimeError("IPv6 专用路由规则已丢失，IPv6 保持阻断")
+            routes6 = command(["ip", "-6", "route", "show", "table", str(TABLE)], check=False).stdout.splitlines()
+            expected6 = ["default", "via", IPV6_PEER, "dev", "rp-host"]
+            if not any(row.split()[:len(expected6)] == expected6 for row in routes6):
+                raise RuntimeError("IPv6 专用路由已丢失，IPv6 保持阻断")
 
     def tunnel_route(self):
         if self.backend == "worker":

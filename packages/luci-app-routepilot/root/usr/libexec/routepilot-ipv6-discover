@@ -1,0 +1,9 @@
+#!/usr/bin/python3
+"""Read the active exit's verified IPv6; never save settings or change routing."""
+
+import sys
+
+sys.path.insert(0, "/usr/lib/routepilot")
+from ipv6_discovery import main
+
+main(sys.argv[1:])

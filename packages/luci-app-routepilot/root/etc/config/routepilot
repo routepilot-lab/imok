@@ -1,6 +1,7 @@
 config main 'main'
  option enabled '0'
  option preparing '0'
+ option warp_memory_recovery '1'
  option organization ''
  option scope 'devices'
  option lan_mode 'bypass_cn'

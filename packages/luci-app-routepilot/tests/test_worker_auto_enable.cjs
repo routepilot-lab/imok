@@ -36,19 +36,24 @@ const cases = String.raw`
     await tick();
     const button = rendered.find(e => e.tag==='button' && e.textContent==='手动启用备用');
     assert.ok(button);
-    assert.equal(button.disabled, false);
+    assert.equal(button.disabled, true);
     await button.attrs.click();
+    assert.deepEqual(commands, []);
+    const probe = rendered.find(e => e.tag==='button' && e.textContent.includes('独立检测与测速'));
+    await probe.attrs.click();
     assert.deepEqual(commands, ['backup-test']);
     proof = {state:'done',usable:true,job_id:'unrelated',finished_at:Date.now()/1000,
       fingerprint:'fixture-node',results:Array.from({length:5},(_,i)=>({id:String(i),state:'ok'}))};
     await tick();
     assert.deepEqual(commands, ['backup-test'], 'a different job cannot authorize enabling');
-    proof = {...proof, job_id:'job-'+sequence, usable};
+    proof = {...proof, job_id:'job-'+sequence, started_at:Date.now()/1000, usable};
     await tick();
+    assert.deepEqual(commands, ['backup-test'], 'completion never initiates a switch');
+    assert.equal(button.disabled,!usable);
+    await button.attrs.click();
     assert.deepEqual(commands, usable ? ['backup-test','backup-enable'] : ['backup-test']);
-    if (!usable) assert.ok(rendered.textContent.includes('未启用备用'));
   }
-  console.log('Workers: expired proof starts a new test and only the matching successful job can continue enabling.');
+  console.log('Workers: expired proof disables switching and a completed test requires an explicit click.');
 })().catch(error => { console.error(error); process.exitCode = 1; });
 `;
 vm.runInNewContext(harness + cases, { require, __dirname, console, Buffer, TextEncoder, setImmediate, process }, { filename: __filename });

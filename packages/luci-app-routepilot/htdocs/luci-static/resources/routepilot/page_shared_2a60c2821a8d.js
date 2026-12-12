@@ -5,14 +5,24 @@ return baseclass.extend({
   readRuntimeFiles: function (runtimeFiles, runtimeSlots, applyRuntimeFiles, fs) {
     return Promise.all(
       runtimeFiles.map(function (file, index) {
-        return runtimeSlots.indexOf(index) >= 0
-          ? fs
-              .read('/var/run/routepilot/' + file)
-              .then(JSON.parse)
-              .catch(function () {
-                return null;
-              })
-          : Promise.resolve(null);
+        if (!runtimeSlots.includes(index)) return null;
+        return new Promise(function (resolve) {
+          var timer = setTimeout(function () {
+            resolve(null);
+          }, 5000);
+          Promise.resolve()
+            .then(function () {
+              return fs.read('/var/run/routepilot/' + file);
+            })
+            .then(JSON.parse)
+            .catch(function () {
+              return null;
+            })
+            .then(function (value) {
+              clearTimeout(timer);
+              resolve(value);
+            });
+        });
       })
     ).then(applyRuntimeFiles);
   },

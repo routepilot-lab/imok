@@ -392,6 +392,22 @@ class RuleGenerationTests(unittest.TestCase):
             service.dns = Mock()
             service.dns.alive.return_value = True
 
+            def publish_ready(spec_path):
+                spec = json.loads(Path(spec_path).read_text())
+                (Path(folder) / "dns-state.json").write_text(
+                    json.dumps(
+                        {
+                            "state": "running",
+                            "runtime_id": spec["runtime_id"],
+                            "table_epoch": spec["table_epoch"],
+                            "classification_paused": False,
+                            "time": routing_service.time.time(),
+                        }
+                    )
+                )
+
+            service.dns.start.side_effect = publish_ready
+
             def command(args, **kw):
                 return SimpleNamespace(
                     stdout=f"{routing_service.PRIORITY}: " + " ".join(routing_service.POLICY_RULE),
@@ -404,3 +420,7 @@ class RuleGenerationTests(unittest.TestCase):
                 self.assertEqual(routing_service.uuid.UUID(first).version, 4)
                 service.apply({"main": {}}, compiled)
                 self.assertNotEqual(service.runtime_id, first)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -276,6 +276,8 @@ class FeedbackTests(unittest.TestCase):
                     self.assertEqual(initial[initial.index("--max-time") + 1], "10")
                     expected = initial.copy()
                     expected[expected.index("--max-time") + 1] = "6"
+                    if key == "baidu" and code == 28:
+                        expected[expected.index("--connect-timeout") + 1] = "6"
                     self.assertEqual(retry, expected)
 
     def test_website_probe_retains_second_failure_and_never_tries_again(self):

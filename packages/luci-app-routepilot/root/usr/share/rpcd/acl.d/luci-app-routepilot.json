@@ -21,6 +21,12 @@
         "/usr/libexec/routepilot-exits": [
           "exec"
         ],
+        "/usr/libexec/routepilot-ipv6-preflight": [
+          "exec"
+        ],
+        "/usr/libexec/routepilot-ipv6-discover": [
+          "exec"
+        ],
         "/var/run/routepilot/receive.json": [
           "read"
         ],

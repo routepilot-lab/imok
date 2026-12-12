@@ -74,6 +74,27 @@ class ConfigBackup(unittest.TestCase):
         self.assertTrue(all(x["enabled"] == "0" for x in rows))
         self.assertEqual(cfg["hours"], 12)
 
+    def test_request_ids_never_migrate_or_replay_an_update(self):
+        from rules_schedule import Schedule
+
+        main = self.doc["sections"][0]
+        main.update(apply_nonce="old", update_nonce="manual", update_hours="48")
+        reply = SimpleNamespace(stdout=json.dumps({"values": {"main": main}}))
+        with patch.object(b, "command", return_value=reply), patch.object(
+            e, "settings", return_value=self.doc["endpoint"]
+        ):
+            exported = b.export()["sections"][0]
+        self.assertNotIn("apply_nonce", exported)
+        self.assertNotIn("update_nonce", exported)
+        schedule = Schedule(self.p / "rules", b.RUN)
+        schedule.start({}, "local", 1000)
+        schedule.finish({}, True, now=1010)
+        for doc in (self.doc, dict(format="routepilot-masque-v2", sections=self.doc["sections"])):
+            rows, _ = b.validate(doc)
+            self.assertNotIn("_nonce", b.render(rows))
+            self.assertEqual(rows[0]["update_hours"], "48")
+            self.assertFalse(schedule.due(dict(rows[0], enabled="1"), 1100))
+
     def test_v2_does_not_inherit_target_pending_entry(self):
         d = dict(self.doc)
         d["format"] = "routepilot-masque-v2"
@@ -173,6 +194,17 @@ class ConfigBackup(unittest.TestCase):
         e.TRANSACTION.write_text("{}")
         b.INPUT.write_text(json.dumps(self.doc))
         with patch.object(b, "command") as cmd, self.assertRaises(ValueError):
+            self.import_input()
+        cmd.assert_not_called()
+        self.assertEqual(b.UCI.read_text(), "old config\n")
+
+    def test_ipv6_only_lan_protection_prevents_import(self):
+        self.boot_config.return_value = {
+            "main": {"enabled": "1", "scope": "lan", "ipv6_mode": "proxy", "lan_interfaces": ["br-lan"]},
+            "policies": [],
+        }
+        b.INPUT.write_text(json.dumps(self.doc))
+        with patch.object(b, "command") as cmd, self.assertRaisesRegex(ValueError, "保护"):
             self.import_input()
         cmd.assert_not_called()
         self.assertEqual(b.UCI.read_text(), "old config\n")

@@ -147,6 +147,8 @@ return baseclass.extend({
       uploaded = false,
       modalActive = false,
       awaitingJob = false,
+      pendingRequest = null,
+      mounted = false,
       lastJobView = '';
     var root = E('div', { class: 'rp-layout', 'data-page': 'runtime' }),
       body = E('div', { class: 'rp-page-content' }),
@@ -167,6 +169,9 @@ return baseclass.extend({
     root.appendChild(notice);
     root.appendChild(jobNotice);
     root.appendChild(body);
+    function backupLabel(b) {
+      return (b.version || '未知版本') + '（' + timeLabel(b.created_at) + '）';
+    }
     function timeLabel(t) {
       return Number.isFinite(t) && t > 0 ? when(t) : '尚未检查';
     }
@@ -178,7 +183,7 @@ return baseclass.extend({
           type: 'button',
           disabled: disabled ? true : null,
           click: function () {
-            if (working) return;
+            if (working && action !== refresh) return;
             return Promise.resolve()
               .then(action)
               .catch(function (e) {
@@ -286,7 +291,7 @@ return baseclass.extend({
       if (failed) {
         var failureTitle = phase === 'queued' ? '维护准备未通过' : '维护任务未完成';
         if (checkFailure) failureTitle = '更新检查失败';
-        else if (label && phase !== 'queued') failureTitle = '未完成 · ' + label;
+        else if (label && phase !== 'queued') failureTitle = '上次维护未完成 · ' + label;
         children.push(E('strong', {}, failureTitle));
       } else if (label || running) {
         children.push(E('strong', {}, label || '维护进行中'));
@@ -402,7 +407,7 @@ return baseclass.extend({
         prepared = true;
       });
     }
-    function maintenanceRequest(action, payload) {
+    function maintenanceRequest(action, payload, track = false) {
       if (working) return Promise.reject(Error('已有操作正在提交，请稍候'));
       working = true;
       readSerial++;
@@ -416,7 +421,14 @@ return baseclass.extend({
           );
         })
         .then(function () {
-          return fs.exec('/usr/libexec/routepilot-runtime', [action, r.token]);
+          var reply = fs.exec('/usr/libexec/routepilot-runtime', [action, r.token]);
+          if (!track) return reply;
+          var observed = new Promise(function (resolve) {
+            pendingRequest = { id: r.id, confirm: resolve };
+          });
+          awaitingJob = true;
+          draw();
+          return Promise.race([reply, observed]);
         })
         .then(function (result) {
           var d;
@@ -430,21 +442,42 @@ return baseclass.extend({
             throw Error('本次维护请求未收到对应确认，请刷新核对');
           return d;
         })
+        .catch(function (e) {
+          if (track && data.job && data.job.request_id === r.id) return { submitted: true };
+          throw e;
+        })
         .finally(function () {
           working = false;
+          if (track) {
+            pendingRequest = null;
+            awaitingJob = false;
+            draw();
+          }
         });
     }
     function refresh() {
-      if (reading || working) return Promise.resolve();
+      if (reading || (working && !pendingRequest)) return Promise.resolve();
       reading = true;
       var id = ++readSerial;
       return self
         .load()
         .then(function (d) {
           if (id !== readSerial || !root.isConnected) return;
-          if (d.load_error && (awaitingJob || (data.job && data.job.state === 'running'))) {
+          if (
+            d.load_error &&
+            (awaitingJob ||
+              (data.job && data.job.state === 'running') ||
+              (data.check && data.check.state === 'checking'))
+          ) {
             message('暂时无法读取最新进度，正在重试。下方显示上次状态。', true);
             return;
+          }
+          if (pendingRequest) {
+            if (!d.job || d.job.request_id !== pendingRequest.id) return;
+            pendingRequest.confirm({
+              code: 0,
+              stdout: JSON.stringify({ request_id: pendingRequest.id, submitted: true })
+            });
           }
           if (awaitingJob || (data.job && data.job.state === 'running')) message('');
           awaitingJob = false;
@@ -551,19 +584,21 @@ return baseclass.extend({
               confirm.disabled = true;
               cancel.disabled = true;
               ack.disabled = true;
-              return maintenanceRequest('execute', { plan_id: plan.id, confirmation: 'CONFIRM' })
+              modalActive = false;
+              ui.hideModal();
+              return maintenanceRequest(
+                'execute',
+                { plan_id: plan.id, confirmation: 'CONFIRM' },
+                true
+              )
                 .then(function () {
-                  modalActive = false;
-                  ui.hideModal();
                   message('');
                   return waitForJob();
                 })
                 .catch(function (e) {
-                  submitting = false;
-                  confirm.disabled = !ack.checked;
-                  cancel.disabled = false;
-                  ack.disabled = false;
-                  error.textContent = e.message;
+                  return refresh().then(function () {
+                    message(e.message, true);
+                  });
                 });
             },
             true,
@@ -590,6 +625,27 @@ return baseclass.extend({
                         ? '将使用所选恢复副本，并保留当前账户配置。'
                         : '将核对上次维护记录，不会自动开启隧道。') +
                   '成功后仍需由你手动开启并检查联网。'
+              ),
+              help(
+                Number.isFinite(plan.free_bytes) && Number.isFinite(plan.required_bytes)
+                  ? '可用空间 ' +
+                      Math.floor(plan.free_bytes / 1048576) +
+                      ' MiB，所需 ' +
+                      Math.ceil(plan.required_bytes / 1048576) +
+                      ' MiB。'
+                  : '可用空间待确认。'
+              ),
+              help(
+                Array.isArray(plan.expiring_backups)
+                  ? '维护完成后保留：' +
+                      [plan.old_version]
+                        .concat((plan.retained_backups || []).map(backupLabel))
+                        .filter(Boolean)
+                        .join('、') +
+                      '。将淘汰：' +
+                      (plan.expiring_backups.map(backupLabel).join('、') || '无') +
+                      '。'
+                  : ''
               ),
               E('label', { class: 'imok-runtime-ack' }, [
                 ack,
@@ -810,15 +866,15 @@ return baseclass.extend({
             '检查更新',
             function () {
               message('正在提交版本检查…');
-              return maintenanceRequest('check', {}).then(function () {
+              return maintenanceRequest('check', {}, true).then(function () {
                 message('');
-                return refresh();
+                return waitForJob();
               });
             },
             false,
             busy
           ),
-          button('刷新本机状态', refresh, false, busy)
+          button('刷新本机状态', refresh, false, false)
         ]),
         E('details', { class: 'rp-stat-details' }, [
           E('summary', {}, '版本检查详情'),
@@ -861,6 +917,14 @@ return baseclass.extend({
             busy
           ),
           button(
+            '提前下载更新包和依赖',
+            function () {
+              return maintenanceRequest('prefetch-upgrade', {}, true).then(waitForJob);
+            },
+            false,
+            disabled || checkFailed || !data.update_available
+          ),
+          button(
             '备份并升级',
             function () {
               return showPlan('upgrade');
@@ -870,7 +934,7 @@ return baseclass.extend({
           )
         ]),
         help(
-          '发现新版后会在这里提示。升级前再次核对版本、空间和占用，在副本中验证官方签名及安装包，再保留原环境并替换。'
+          '可在线路开启时提前下载。版本和依赖状态匹配、已验证的目录仍有效时，升级直接核对本地包并安装。目录过期或发生变化时才重新联网核验。'
         ),
         help('升级、安装和回滚都不会自动开启主线路。')
       ]);
@@ -942,7 +1006,7 @@ return baseclass.extend({
               type: 'button',
               disabled: disabled || known ? true : null,
               click: function (ev) {
-                if (working) return;
+                if (working && action !== refresh) return;
                 return upload(ev).catch(function (e) {
                   message(e.message, true);
                 });
@@ -1099,13 +1163,18 @@ return baseclass.extend({
             'aria-label': '选择 WARP 恢复副本',
             change: function (ev) {
               selectedBackup = ev.target.value;
+              pinButton.textContent =
+                selectedBackup === data.pinned_backup ? '取消固定' : '固定此副本';
             }
           },
           history.map(function (b) {
             return E(
               'option',
               { value: b.id },
-              (b.version || '版本未确认') + ' · ' + timeLabel(b.created_at)
+              (b.version || '版本未确认') +
+                ' · ' +
+                timeLabel(b.created_at) +
+                (b.id === data.pinned_backup ? ' · 已固定' : '')
             );
           })
         );
@@ -1116,12 +1185,24 @@ return baseclass.extend({
       )
         selectedBackup = history.length ? history[0].id : '';
       choices.value = selectedBackup;
+      var pinButton = button(
+        selectedBackup === data.pinned_backup ? '取消固定' : '固定此副本',
+        function () {
+          return maintenanceRequest('pin-backup', {
+            backup_id: choices.value === data.pinned_backup ? '' : choices.value,
+            expected_pin: data.pinned_backup || ''
+          }).then(refresh);
+        },
+        false,
+        busy || data.recovery_required || !history.length
+      );
       body.appendChild(
         panel('恢复副本与回滚', [
           E('div', { class: 'imok-runtime-history-controls' }, [
             history.length
               ? E('label', { class: 'imok-runtime-field' }, ['选择恢复副本', choices])
-              : help('还没有 WARP 恢复副本。升级提交时会保留原环境，不会自动删除已有副本。'),
+              : help('还没有 WARP 恢复副本。升级成功后会保留替换前的环境。'),
+            pinButton,
             button(
               '使用此副本回滚',
               function () {
@@ -1132,7 +1213,7 @@ return baseclass.extend({
             )
           ]),
           help(
-            '回滚前会验证副本，并保留当前账户配置。普通“备份迁移”的设置导出不包含完整 WARP 运行环境和注册凭据。恢复副本存储在路由器私有目录，请勿公开分享。'
+            '保留最近两份，可另外固定一份已知可用的副本。重新固定会替换原来的固定标记，下次维护时按保留规则清理。回滚前会验证副本，并保留当前账户配置。普通“备份迁移”的设置导出不包含完整 WARP 运行环境和注册凭据。恢复副本存储在路由器私有目录，请勿公开分享。'
           )
         ])
       );
@@ -1161,15 +1242,19 @@ return baseclass.extend({
     if (activeRuntimePoll && typeof poll.remove === 'function') poll.remove(activeRuntimePoll);
     var runtimePoll = (activeRuntimePoll = function () {
       if (!root.isConnected) {
-        if (typeof poll.remove === 'function') poll.remove(runtimePoll);
+        if (mounted && typeof poll.remove === 'function') poll.remove(runtimePoll);
         return;
       }
+      mounted = true;
       if (
-        working ||
+        (working && !pendingRequest) ||
         reading ||
         modalActive ||
-        data.load_error ||
-        (!awaitingJob && data.job.state !== 'running' && data.check.state !== 'checking')
+        (!data.load_error &&
+          !pendingRequest &&
+          !awaitingJob &&
+          data.job.state !== 'running' &&
+          data.check.state !== 'checking')
       )
         return;
       return refresh().catch(function (e) {

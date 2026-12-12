@@ -29,12 +29,85 @@ test('native LuCI Escape activates the cancel button of all client modals',()=>{
   const footerMatch=source.match(/^([ ]*)function modalActions\(buttons\)\s*\{[\s\S]*?^\1\}/m),footer=footerMatch?new Function('E',footerMatch[0]+';return modalActions;')(E):undefined;
   const button=(label,click)=>E('button',{class:'btn',click},[label]),field=(label,input)=>E('label',{},[label,input]);
   const modal=(_,children)=>{env.dom.content(env.dlg,children);env.document.body.classList.add('modal-overlay-active');};
-  const build=new Function('E','button','field','modal','ui','modalActions','document','dirty','currentModal','data','_','var exportCleanup=null;'+source.slice(start,end)+';return '+name+';');
+  const build=new Function('E','button','field','modal','ui','modalActions','document','dirty','currentModal','data','_','var exportCleanup=null;'+source.slice(source.indexOf('  function emailDraft('),source.indexOf('  function newClient('))+source.slice(start,end)+';return '+name+';');
   const open=build(E,button,field,modal,env.ui,footer,env.document,()=>false,()=>true,{team:{name:'example-team'},capabilities:{service_token:true}}, x=>x);
   open(...args);
   const credential=env.dlg.children.flatMap(e=>e.children||[]).flatMap(e=>e.children||[]).find(e=>e.attrs?.type==='password');
   if(name==='registerClient'){assert.ok(credential);credential.value='synthetic-credential';}
   env.ui.cancelModal({key:'Escape'});assert.ok(!env.document.body.classList.contains('modal-overlay-active'),name+' has no working native Escape cancel');
   if(credential)assert.equal(credential.value,'');
+ }
+});
+
+test('email enrollment resumes only the selected draft and explains common paste errors', () => {
+ const start=source.indexOf('  function emailDraft('), end=source.indexOf('  function forgetServiceAuth(');
+ const tab=new Map(), win={sessionStorage:{
+   getItem:key=>tab.get(key), setItem:(key,id)=>tab.set(key,id), removeItem:key=>tab.delete(key)
+ }};
+ const row={name:'Phone',id:'b'.repeat(32),organization:'example-team',service_auth_saved:true};
+ let dialog;
+ const open=new Function('window','E','data','field','button','modal','modalActions','modalError','ui','_',
+   source.slice(start,end)+';return registerClient;')(
+   win,E,{capabilities:{service_token:true}},(label,input)=>E('label',{},[label,input]),
+   (label,click)=>E('button',{click},label),(_,items)=>{dialog=E('div',{},items);},
+   items=>E('div',{},items),(node,error)=>{node.hidden=false;node.textContent=error.message;},
+   {hideModal(){}},x=>x);
+ function nodes(node) {
+   return node instanceof Element ? [node,...node.children.flatMap(nodes)] : [];
+ }
+ const find=pred=>nodes(dialog).find(pred);
+ open(row);
+ const method=find(e=>e.tag==='select');
+ assert.equal(method.value,'saved');
+ method.value='email';method.attrs.change();
+ const link=find(e=>e.tag==='a'&&e.attrs.href.endsWith('/warp'));
+ assert.equal(link.attrs.target,'_blank');
+ link.click();
+ assert.deepEqual([...tab.values()],[row.id]);
+ open({...row,id:'c'.repeat(32)});
+ assert.equal(find(e=>e.tag==='select').value,'saved');
+ open(row);
+ assert.equal(find(e=>e.tag==='select').value,'email');
+ const input=find(e=>e.tag==='textarea'), error=find(e=>e.attrs.role==='alert');
+ for(const [value,pattern] of [['123456',/验证码/],['https://example.invalid/',/网页地址/],
+   ['com.cloudflare.warp://other.cloudflareaccess.com/auth?token=synthetic',/当前团队/],
+   ['com.cloudflare.warp://example-team.cloudflareaccess.com/auth?token=',/整条链接/]]) {
+   input.value=value;input.attrs.input();assert.match(error.textContent,pattern);
+ }
+ input.value='com.cloudflare.warp://example-team.cloudflareaccess.com/auth?token=synthetic';
+ input.attrs.input();assert.equal(error.hidden,true);
+ assert.equal(find(e=>e.attrs['aria-current']==='step').children[1],'确认注册');
+ assert.deepEqual([...tab.values()],[row.id]);
+ find(e=>e.tag==='button'&&e.children[0]==='改用已保存的服务授权，免填链接').click();
+ assert.equal(find(e=>e.tag==='select').value,'saved');
+ assert.equal(input.value,'');assert.equal(tab.size,0);
+ find(e=>e.tag==='button'&&e.children[0]==='取消').click();
+ assert.equal(input.value,'');assert.equal(tab.size,0);
+});
+
+test('only direct export can request a temporary port and always requires confirmation', () => {
+ const ports=source.slice(source.indexOf('function clientPorts('),source.indexOf('function validClientList('));
+ const code=source.slice(source.indexOf('  function exportClient('),source.indexOf('  function draw('));
+ for(const protocol of ['wireguard','masque']) {
+   for(const mode of ['direct','subscription']) {
+     if(protocol==='wireguard'&&mode==='subscription')continue;
+     let picker,reveal;
+     const requests=[];
+     const open=new Function('E','field','button','modal','modalActions','dirty','request','currentModal','_',
+       ports+code+';return exportClient;')(
+       E,(_,input)=>{picker=input;},(label,click)=>{if(label.startsWith('确认显示'))reveal=click;return E('button');},
+       ()=>{},()=>{},()=>false,(action,payload)=>{requests.push([action,payload]);return Promise.resolve({});},
+       ()=>false,x=>x);
+     const row={id:'a'.repeat(32),protocol,settings:{port:protocol==='wireguard'?2408:443}};
+     open(row,mode);assert.equal(requests.length,0);
+     if(mode==='direct') {
+       assert.ok(picker.children.some(o=>o.attrs.value==='4500'));
+       assert.ok(!picker.children.some(o=>o.attrs.value===String(row.settings.port)));
+       picker.value='4500';
+     } else assert.equal(picker,undefined);
+     reveal();
+     assert.deepEqual(requests,[[mode==='direct'?'export':'subscription_link',
+       {id:row.id,confirm:true,...(mode==='direct'?{trial_port:4500}:{})}]]);
+   }
  }
 });

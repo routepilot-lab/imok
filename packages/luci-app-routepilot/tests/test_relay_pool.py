@@ -214,8 +214,10 @@ class RelayTest(unittest.TestCase):
             patch.object(w, "spawn", return_value=object()),
             patch.object(w, "ready"),
             patch.object(w, "stop_process") as stop,
+            patch.object(r.socket, "socket") as port_socket,
             patch.object(worker_scan, "measure", side_effect=r.ProbeDeadline) as measure,
         ):
+            port_socket.return_value.__enter__.return_value.getsockname.return_value = ("127.0.0.1", 12345)
             r.test(fd)
         self.assertEqual(measure.call_count, 1)
         stop.assert_called_once()

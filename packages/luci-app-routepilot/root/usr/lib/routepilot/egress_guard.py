@@ -12,6 +12,7 @@ from compiler import MAC
 from connection_events import record
 from public_errors import ControlError
 from runtime import RUN, command
+from ipv6_plane import IPv6Guard, PRIVATE as PRIVATE6
 
 TABLE = "routepilot_egress_guard"
 PROXY_MARK = 0x5A000000
@@ -76,6 +77,8 @@ def rules(selectors):
             " chain protected_forward {",
             f'  meta nfproto ipv4 {mark} == {PROXY_MARK:#010x} {mark} @ready oifname {{ "rp-host", "rp-backup" }} return',
             f'  meta nfproto ipv4 {mark} == {DIRECT_MARK:#010x} {mark} @ready oifname != {{ "rp-host", "rp-backup" }} return',
+            f'  meta nfproto ipv6 {mark} == {PROXY_MARK:#010x} {mark} @ready oifname "rp-host" return',
+            f"  meta nfproto ipv6 ip6 daddr {PRIVATE6} return",
             "  counter drop",
             " }",
             " chain input_guard { type filter hook input priority -15; policy accept;",
@@ -86,6 +89,7 @@ def rules(selectors):
             " }",
             " chain protected_dns {",
             f"  meta nfproto ipv4 th dport 12100-12107 ct status dnat {mark} @ready return",
+            f"  meta nfproto ipv6 th dport 12100-12107 ct status dnat {mark} @ready return",
             "  counter drop",
             " }",
             "}",
@@ -113,7 +117,7 @@ def boot_config():
                     cfg["policies"].append(row)
         elif row is not None and len(parts) == 3:
             _, key, value = parts
-            if key not in ("egress_guard", "scope", "enabled", "mode", "mac"):
+            if key not in ("egress_guard", "scope", "enabled", "mode", "mac", "ipv6_mode", "lan_interfaces", "lan_interface", "lan_mode"):
                 continue
             if row is cfg["main"] and key == "egress_guard":
                 continue  # Obsolete whole-network setting from older conffiles.
@@ -169,6 +173,7 @@ def validate_activation():
 class Guard:
     def __init__(self):
         self.selectors = ()
+        self.ipv6 = IPv6Guard()
         self.scope_mode = None
         self.state = "off"
         self.renewed_at = 0.0
@@ -189,6 +194,7 @@ class Guard:
             raise
 
     def configure(self, cfg):
+        self.ipv6.configure(cfg)
         main = cfg["main"]
         mode = main.get("scope", "devices")
         self.scope_mode = mode if mode in ("lan", "devices") else None
@@ -236,6 +242,7 @@ class Guard:
         self.initialized = True
 
     def block(self, reason="capture_stopped"):
+        self.ipv6.block()
         if self.state == "ready":
             self._transact(f"flush set inet {TABLE} ready\n")
             self.state = "blocking"

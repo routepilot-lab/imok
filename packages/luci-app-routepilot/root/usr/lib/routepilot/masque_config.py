@@ -1,16 +1,28 @@
 """Compile device-only native routing around one official MASQUE client."""
 
 import ipaddress
+import json
 import re
 import uuid
 from compiler import read_rules, PRIVATE4, DOMAIN, MAC, ID
 from egress_guard import DIRECT_MARK, PROXY_MARK, policy_protected
 from rules_overrides import merge, normalize
 
+MAX_DEVICE_POLICIES = 8
+POLICY_LIMIT_MESSAGE = "最多同时启用 8 条设备策略，请先停用其他策略。"
+
+
+def exceeds_device_limit(cfg):
+    return cfg["main"].get("scope", "devices") == "devices" and sum(
+        p.get("enabled") == "1" for p in cfg["policies"]
+    ) > MAX_DEVICE_POLICIES
+
+
 MARK = PROXY_MARK
 TABLE = 51990
 PRIORITY = 1790
 LEGACY_PRIORITY = 11790
+PRIVATE6 = ("::/128", "::1/128", "fc00::/7", "fe80::/10", "ff00::/8")
 
 
 class EmptyChinaRules(ValueError):
@@ -117,6 +129,73 @@ def resolve_exit(main):
         raise ValueError("出口网络 ID 无效，请读取账户出口并明确选择；未回退到默认出口") from None
 
 
+def normalize_ipv6_proxy_exits(raw):
+    """Validate explicit administrator approvals, never infer them from names."""
+
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("IPv6 出口配置包含重复网络")
+            result[key] = value
+        return result
+
+    if isinstance(raw, str):
+        if len(raw.encode()) > 16384:
+            raise ValueError("IPv6 出口配置过大")
+        try:
+            raw = json.loads(raw, object_pairs_hook=unique_object)
+        except (ValueError, TypeError):
+            raise ValueError("IPv6 出口配置必须是有效 JSON 对象") from None
+    if not isinstance(raw, dict) or len(raw) > 8:
+        raise ValueError("IPv6 出口配置最多支持 8 个网络")
+    result, count = {}, 0
+    for key, values in raw.items():
+        try:
+            canonical = str(uuid.UUID(key)) if isinstance(key, str) else ""
+        except (ValueError, TypeError, AttributeError):
+            raise ValueError("IPv6 出口网络 ID 无效") from None
+        if not canonical or key.lower() != canonical or canonical in result:
+            raise ValueError("IPv6 出口网络 ID 必须是唯一的标准 UUID")
+        if not isinstance(values, list) or not values:
+            raise ValueError("IPv6 出口必须配置预期公网 IPv6 地址")
+        addresses = []
+        for value in values:
+            try:
+                address = (
+                    ipaddress.IPv6Address(value)
+                    if isinstance(value, str) and "%" not in value
+                    else None
+                )
+            except (ValueError, TypeError, AttributeError):
+                address = None
+            if (
+                address is None
+                or not address.is_global
+                or address.is_multicast
+                or address.is_reserved
+                or address.ipv4_mapped
+            ):
+                raise ValueError("IPv6 出口预期地址必须是公网 IPv6 地址")
+            canonical_address = str(address)
+            if canonical_address in addresses:
+                raise ValueError("IPv6 出口预期地址不能重复")
+            addresses.append(canonical_address)
+            count += 1
+            if count > 32:
+                raise ValueError("IPv6 出口配置最多支持 32 个地址")
+        result[canonical] = addresses
+    return result
+
+
+def ipv6_proxy_expected(main, vnet=None):
+    approved = normalize_ipv6_proxy_exits(main.get("ipv6_proxy_exits", {}))
+    if main.get("backend", "masque") != "masque":
+        return []
+    selected = resolve_exit(main) if vnet is None else vnet
+    return list(approved.get(selected, []))
+
+
 def mss_clamp(ruleset, backend, mss):
     if "  chain tunnel_mss {" in ruleset:
         return ruleset
@@ -124,11 +203,23 @@ def mss_clamp(ruleset, backend, mss):
     rewrite = (
         f"tcp flags & syn == syn tcp option maxseg size > {mss} tcp option maxseg size set {mss}"
     )
+    ipv6 = ""
+    if backend == "masque" and "  chain device_route6 {" in ruleset:
+        mss6 = max(536, mss - 20)
+        rewrite6 = (
+            f"tcp flags & syn == syn tcp option maxseg size > {mss6} "
+            f"tcp option maxseg size set {mss6}"
+        )
+        ipv6 = (
+            f'    meta nfproto ipv6 meta mark & 0xff000000 == 0x5a000000 oifname "{interface}" {rewrite6}\n'
+            f'    meta nfproto ipv6 iifname "{interface}" {rewrite6}\n'
+        )
     chain = (
         "  chain tunnel_mss { type filter hook forward priority -10; policy accept;\n"
         f'    meta nfproto ipv4 meta mark & 0xff000000 == 0x5a000000 oifname "{interface}" {rewrite}\n'
         f'    meta nfproto ipv4 iifname "{interface}" {rewrite}\n'
-        "  }\n"
+        + ipv6
+        + "  }\n"
     )
     return ruleset.replace("table inet routepilot {\n", "table inet routepilot {\n" + chain, 1)
 
@@ -143,6 +234,8 @@ def compile_config(cfg, directory, waiting=()):
         raise ValueError("线路类型无效")
     exit_name = "worker" if backend == "worker" else main.get("exit", "seoul")
     vnet = "" if backend == "worker" else resolve_exit(main)
+    ipv6_expected = ipv6_proxy_expected(main, vnet)
+    ipv6_proxy_warning = ""
     interfaces = selected_lans(main)
     lan = interfaces[0]
     dns = {}
@@ -167,7 +260,7 @@ def compile_config(cfg, directory, waiting=()):
     if scope not in ("devices", "lan"):
         raise ValueError("接管范围无效")
     default_ipv6 = main.get("ipv6_mode", "block")
-    if default_ipv6 not in ("block", "direct"):
+    if default_ipv6 not in ("block", "direct", "proxy"):
         raise ValueError("IPv6 处理方式无效")
     policies = [p for p in cfg["policies"] if p.get("enabled") == "1"]
     networks = main.get("lan_networks")
@@ -208,7 +301,9 @@ def compile_config(cfg, directory, waiting=()):
             )
             for i, (iface, network) in enumerate(resolved)
         ]
-    if not policies or len(policies) > 8:
+    if scope == "devices" and len(policies) > MAX_DEVICE_POLICIES:
+        raise ValueError(POLICY_LIMIT_MESSAGE)
+    if not policies:
         raise ValueError("请启用 1–8 台设备的策略")
     china = read_rules(directory, "china.txt", "cidr")
     china_domains = domain_file(directory, "china_domains.txt")
@@ -228,6 +323,7 @@ def compile_config(cfg, directory, waiting=()):
         [],
     )
     ips, macs = set(), set()
+    capture6 = []
     private = "{ " + ", ".join(PRIVATE4) + " }"
 
     def rule(match, condition, proxy, protected):
@@ -272,11 +368,18 @@ def compile_config(cfg, directory, waiting=()):
         elif resolved:
             lan = device_lan(ip, resolved)
         ipv6_choice = policy.get("ipv6_mode", "inherit")
-        if ipv6_choice not in ("inherit", "block", "direct"):
+        if ipv6_choice not in ("inherit", "block", "direct", "proxy"):
             raise ValueError("设备 IPv6 处理方式无效")
-        effective_ipv6 = (
-            "block" if protected else default_ipv6 if ipv6_choice == "inherit" else ipv6_choice
-        )
+        requested_ipv6 = default_ipv6 if ipv6_choice == "inherit" else ipv6_choice
+        effective_ipv6 = "block" if protected and requested_ipv6 != "proxy" else requested_ipv6
+        if effective_ipv6 == "proxy" and not ipv6_expected:
+            effective_ipv6 = "block"
+            if mode != "direct":
+                ipv6_proxy_warning = (
+                    "当前备用线路不支持 IPv6 代理，已安全阻断 IPv6。"
+                    if backend == "worker"
+                    else "当前出口未配置经过验证的 IPv6 出口地址，已安全阻断 IPv6。"
+                )
         if not whole_lan and ident in waiting:
             continue  # Preserve validation of saved rows without installing a route for an unverified address.
         port = 12100 + index
@@ -314,19 +417,30 @@ def compile_config(cfg, directory, waiting=()):
         redirect.append(
             "    %s meta l4proto { tcp, udp } th dport 53 counter redirect to :%d" % (match, port)
         )
-        ipv6_dns.append(
-            (
-                '    iifname "%s" meta nfproto ipv6 meta l4proto { tcp, udp } th dport 53 reject'
-                % lan
-            )
+        match6 = (
+            'iifname "%s" meta nfproto ipv6' % lan
             if whole_lan
-            else (
-                '    iifname "%s" ether saddr %s meta nfproto ipv6 meta l4proto { tcp, udp } th dport 53 reject'
-                % (lan, mac)
-            )
+            else 'iifname "%s" ether saddr %s meta nfproto ipv6' % (lan, mac)
         )
+        if effective_ipv6 == "proxy":
+            redirect.append(
+                "    %s meta l4proto { tcp, udp } th dport 53 counter redirect to :%d" % (match6, port)
+            )
+            capture6.extend(
+                [
+                    "    " + match6 + " fib daddr type local return",
+                    "    " + match6 + " ip6 daddr { " + ", ".join(PRIVATE6) + " } return",
+                    rule(match6, "", True, protected),
+                ]
+            )
+        else:
+            ipv6_dns.append("    %s meta l4proto { tcp, udp } th dport 53 reject" % match6)
         capture.append(rule(match, "ip daddr " + private, False, protected))
         if whole_lan and main.get("bypass_clients", "1") == "1":
+            # The desktop client lists and selects virtual networks outside its tunnel.
+            capture.append(rule(
+                match, "ip daddr { 162.159.137.105, 162.159.138.105 } tcp dport 443", False, False
+            ))
             capture.append(
                 rule(
                     match,
@@ -376,6 +490,7 @@ def compile_config(cfg, directory, waiting=()):
                 ip=ip,
                 mac=mac,
                 block_aaaa=effective_ipv6 == "block",
+                ipv6_proxy=effective_ipv6 == "proxy",
                 guarded_global=protected and mode == "global",
                 proxy_set=proxy_set,
                 direct_set=direct_set,
@@ -401,6 +516,15 @@ def compile_config(cfg, directory, waiting=()):
             "  chain device_route { type filter hook prerouting priority -90; policy accept;",
             *capture,
             "  }",
+            *(
+                [
+                    "  chain device_route6 { type filter hook prerouting priority -90; policy accept;",
+                    *capture6,
+                    "  }",
+                ]
+                if capture6
+                else []
+            ),
             "  chain ipv6_guard { type filter hook forward priority -10; policy accept;",
             *ipv6,
             "  }",
@@ -420,11 +544,18 @@ def compile_config(cfg, directory, waiting=()):
         vnet=vnet,
         exit=exit_name,
         scope=scope,
+        ipv6_proxy=bool(capture6),
+        ipv6_proxy_expected=list(ipv6_expected) if capture6 else [],
+        ipv6_proxy_warning=ipv6_proxy_warning,
         dns=dict(
             **dns,
             transport=transport,
             cache=main.get("dns_cache", "1") == "1",
             block_aaaa=True,
+            china_domains=china_domains,
+            custom_direct_domains=custom["custom_direct_domains"],
+            custom_proxy_domains=custom["custom_proxy_domains"],
+            domain_rules=domain_rules,
             policies=dns_policies,
         ),
     )

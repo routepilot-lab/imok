@@ -92,21 +92,37 @@ return baseclass.extend({
   },
 
   overviewSummary: function (saved, status, website, now) {
-    if (!saved.enabled) return { state: 'off', reason: 'disabled', page: 'overview#imok-power' };
-    if (saved.nonce && status?.state === 'disabled' && status.applied_nonce !== saved.nonce)
-      return { state: 'unverified', reason: 'starting', page: 'overview#imok-power' };
+    var diagnostics = 'overview#imok-runtime-diagnostics';
     if (!this.fresh(status, now))
-      return { state: 'unavailable', reason: 'stale', page: 'cloudflare/dns' };
+      return { state: 'unverified', reason: 'stale', page: diagnostics };
+    var current = status.applied_nonce === saved.nonce || (!status.applied_nonce && !saved.nonce);
+    if (!saved.enabled) {
+      if (status.state === 'error' && status.attempted_nonce === saved.nonce)
+        return { state: 'unavailable', reason: 'stop_failed', page: diagnostics };
+      if (current && status.state === 'preparing')
+        return { state: 'off', reason: 'preparing', page: 'cloudflare/account' };
+      if (current && status.state === 'disabled')
+        return { state: 'off', reason: 'disabled', page: 'overview#imok-power' };
+      return { state: 'unverified', reason: 'stopping', page: diagnostics };
+    }
+    if (saved.nonce && status.state === 'disabled' && !current)
+      return { state: 'unverified', reason: 'starting', page: 'overview#imok-power' };
     if (status.state !== 'running')
       return {
         state: 'unavailable',
         reason: status.state === 'waiting_devices' ? 'devices' : 'tunnel',
-        page: status.state === 'waiting_devices' ? 'cloudflare/devices' : 'cloudflare/dns'
+        page: status.state === 'waiting_devices' ? 'cloudflare/devices' : diagnostics
       };
+    if (saved.nonce && !current)
+      return { state: 'partial', reason: 'apply', page: 'cloudflare/routing' };
+    if (status.ipv6_guard === 'unverified')
+      return { state: 'partial', reason: 'ipv6_unknown', page: 'cloudflare/routing' };
+    if (status.ipv6_proxy_warning || status.ipv6_guard === 'blocking')
+      return { state: 'partial', reason: 'ipv6', page: 'cloudflare/routing' };
     if (status.egress_guard === 'blocking' || status.egress_guard === 'unverified')
       return { state: 'partial', reason: 'guard', page: 'cloudflare/devices' };
-    if (saved.nonce && saved.nonce !== status.applied_nonce)
-      return { state: 'partial', reason: 'apply', page: 'cloudflare/routing' };
+    if (Array.isArray(status.pending_devices) && status.pending_devices.length)
+      return { state: 'partial', reason: 'pending_devices', page: 'cloudflare/devices' };
     if (status.tunnel_status === 'unknown')
       return { state: 'partial', reason: 'unknown_tunnel', page: 'runtime' };
     var page = 'overview#imok-network-diagnostics';
@@ -140,7 +156,9 @@ return baseclass.extend({
     var matched =
       !!job &&
       (!pending ||
-        (this.workerJobKey(job) !== pending.baseline &&
+        ((pending.jobID
+          ? job.job_id === pending.jobID
+          : this.workerJobKey(job) !== pending.baseline) &&
           Number(job.started_at) * 1000 >= pending.started - 5000 &&
           (!pending.action || job.action === pending.action)));
     if (!matched)
