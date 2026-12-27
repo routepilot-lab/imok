@@ -238,7 +238,7 @@ class PendingAndSchedule(unittest.TestCase):
                     "R", (), {"stdout": "Status update: Connected", "returncode": 0}
                 )(),
             ),
-            patch.object(e, "set_override"),
+            patch.object(e, "set_override", side_effect=lambda target, **kw: self.t.cli("tunnel", "endpoint", "set", target)),
         ):
             self.assertTrue(manager.tick(self.t.svc, self.t.main))
         self.assertEqual(e.read(e.APPLIED)["state"], "applied")
@@ -248,7 +248,7 @@ class PendingAndSchedule(unittest.TestCase):
         e.APPLIED.write_text('{"state":"unknown","revision":"other"}')
         history = e.APPLIED.read_bytes()
         before = e.settings()
-        token = requests.put(e.RUN / "endpoint-schedule-input", "a" * 32, {"hours": 6})
+        token = requests.put(e.RUN / "endpoint-schedule-input", "a" * 32, {"hours": 6, "base_hours": e.settings()["hours"]})
         out = e.save_schedule(token)
         after = e.settings()
         self.assertEqual(after, {**before, "hours": 6})
@@ -260,7 +260,7 @@ class PendingAndSchedule(unittest.TestCase):
         cfg = e.settings()
         cfg["staged"] = True
         e.CONFIG.write_text(json.dumps(cfg))
-        token = requests.put(e.RUN / "endpoint-schedule-input", "a" * 32, {"hours": 12})
+        token = requests.put(e.RUN / "endpoint-schedule-input", "a" * 32, {"hours": 12, "base_hours": e.settings()["hours"]})
         e.save_schedule(token)
         self.assertTrue(e.settings()["staged"])
         before = e.CONFIG.read_bytes()
@@ -294,7 +294,7 @@ class SupervisorPending(unittest.TestCase):
         svc.plane.start = Mock()
         svc.plane.protocol_preference = "auto"
         svc.plane.protocol = "MASQUE"
-        svc.plane.connect = Mock(side_effect=lambda *_: connected.__setitem__(0, True))
+        svc.plane.connect = Mock(side_effect=lambda *_, **kw: connected.__setitem__(0, True))
         svc.health = Mock()
 
         def stop(**kw):
@@ -362,7 +362,7 @@ class SupervisorPending(unittest.TestCase):
             patch.object(m.time, "sleep", side_effect=sleep),
             patch.object(mplane, "cli", side_effect=cli),
         ):
-            m.run()
+            m.run(wait=m.time.sleep)
         self.assertEqual(len(history), 3)
         self.assertEqual(history[0], {})
         self.assertEqual(history[1], {})

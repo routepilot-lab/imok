@@ -1,7 +1,7 @@
 """Local CLI validation and command dispatch."""
 
 import fcntl
-from ipaddress import IPv4Network
+import config_gate
 import json
 import os
 import signal
@@ -14,10 +14,8 @@ from egress_guard import boot_config, scope as guard_scope, validate_activation
 from functools import partial
 from importlib import import_module
 from lan_discovery import lan_interfaces
-from masque_config import (
-    POLICY_LIMIT_MESSAGE, device_lan, exceeds_device_limit, live_lan_networks, selected_lans,
-)
 from public_errors import ControlError
+from settings_schema import validate_devices, validate_live_scope
 from service import Service
 from supervisor import run
 from rules_update import update_rules
@@ -33,24 +31,25 @@ def guard_preflight():
 
 
 def set_enabled(action):
+    with config_gate.writer(stop=action=="disable"):
+        _set_enabled(action)
+
+
+def _set_enabled(action):
     if action == "enable":
         if guard_scope(boot_config()):
             validate_activation()
         cfg = read_config()
         main = cfg["main"]
         try:
-            if exceeds_device_limit(cfg):
-                raise ValueError(POLICY_LIMIT_MESSAGE)
-            rows = live_lan_networks(selected_lans(main), lan_interfaces())
-            if main.get("scope", "devices") == "devices":
-                policies = [row for row in cfg["policies"] if row.get("enabled") == "1"]
-                if not any(row.get("mode") != "direct" for row in policies):
-                    raise ValueError("请在「设备」启用至少一条代理策略")
-                networks = [(row["interface"], IPv4Network(row["network"])) for row in rows]
-                for row in policies:
-                    device_lan(row.get("ip", ""), networks)
+            validate_devices(main, cfg["policies"], activating=True)
+            validate_live_scope(main, cfg["policies"], lan_interfaces)
         except ValueError as error:
             raise ControlError("未开启 imOK。" + str(error)) from None
+    commit_power(action)
+
+
+def commit_power(action):
     nonce = str(time.time_ns())
     command(["uci", "set", "routepilot.main.enabled=" + ("1" if action == "enable" else "0")])
     command(["uci", "set", "routepilot.main.preparing=0"])
@@ -60,11 +59,31 @@ def set_enabled(action):
 
 
 def apply_settings():
+    with config_gate.writer():
+        _apply_settings()
+
+
+def _apply_settings():
+    from config_backup import portable
+    from settings_schema import validate_row
+
+    cfg = read_config()
+    validate_devices(cfg["main"], cfg["policies"])
+    for kind, rows in (("main", [cfg["main"]]), ("policy", cfg["policies"])):
+        for row in rows:
+            validate_row(kind, {k: v for k, v in row.items() if portable(kind, k)})
+    if cfg["main"].get("enabled") == "1":
+        validate_live_scope(cfg["main"], cfg["policies"], lan_interfaces)
     command(["uci", "commit", "routepilot"])
     print("本插件配置已提交")
 
 
 def prepare():
+    with config_gate.writer():
+        _prepare()
+
+
+def _prepare():
     command(["uci", "set", "routepilot.main.preparing=1"])
     command(["uci", "commit", "routepilot"])
     print("登录环境准备中，请稍候查看状态")
@@ -81,7 +100,7 @@ def set_backup(action):
     from worker_backend import require_test
     from worker_backend import guard
 
-    with guard():
+    with guard(), config_gate.writer():
         if action == "backup-enable":
             require_test()
             if read_config()["main"].get("enabled") != "1":
@@ -155,11 +174,24 @@ COMMANDS = {
     "run": (run, False),
     "cleanup": (cleanup, False),
     "update-worker": (update_worker, False),
+    "route-explain": json_handler("route_explain", "explain", request_id=True),
     "rules-info": json_handler("rules_catalog", "info"),
     "rules-query": json_handler("rules_catalog", "query", request_id=True),
     "rules-accept": json_handler("rules_catalog", "accept", request_id=True),
     "rules-rollback": json_handler("rules_catalog", "rollback", request_id=True),
     "rules-edit": json_handler("rules_catalog", "edit", request_id=True),
+    "coordinator-status": json_handler("line_coordinator", "status"),
+    "coordinator-mode": json_handler("line_coordinator", "configure", request_id=True),
+    "settings-begin": json_handler("config_gate", "reserve", request_id=True),
+    "settings-commit-check": json_handler("config_gate", "validate", request_id=True),
+    "settings-finish": json_handler("config_gate", "release", request_id=True),
+    "settings-prepare": json_handler("config_gate", "prepare", request_id=True),
+    "settings-result": json_handler("settings_write", "result", request_id=True),
+    "settings-write": json_handler("settings_write", "commit", request_id=True),
+    "settings-check": json_handler("config_backup", "check_draft", request_id=True),
+    "settings-schema": json_handler("config_backup", "schema"),
+    "personal-export": json_handler("config_backup", "personal_export"),
+    "personal-import": json_handler("config_backup", "personal_import", request_id=True),
     "settings-export": json_handler("config_backup", "export"),
     "settings-import": json_handler("config_backup", "import_settings", request_id=True),
     "endpoint-info": json_handler("endpoint_control", "info"),

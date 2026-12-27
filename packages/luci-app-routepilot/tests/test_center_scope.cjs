@@ -12,8 +12,17 @@ const st={state:'running',time:Date.now()/1000,runtime_id:'r',generation:'g',app
 assert.equal(current(row,st),true);
 for(const key of ['runtime_id','generation','applied_nonce','exit','backend','endpoint_generation'])assert.equal(current({...row,[key]:'different'},st),false);
 assert.equal(current({...row,time:Date.now()/1000-301},st),false);assert.equal(current(row,{...st,state:'error'}),false);
-const visible=Object.entries(menu).filter(([k,v])=>k.split('/').length===4&&v.title&&!v.hidden).map(([k])=>k.split('/').at(-1));
-assert.deepEqual(visible.sort(),['overview','runtime','cloudflare','clients','rules','backup'].sort());
-assert.equal(menu['admin/services/routepilot/clients'].title,'客户端接入');
+// Argon checks the presence of title, not hidden. Keep every original
+// endpoint addressable but never expose a second menu beside the V3 bar.
+const base='admin/services/routepilot';
+assert.equal(menu[base].title,'imOK 分流助手');
+for (const page of ['overview','runtime','cloudflare','clients','rules','backup']) {
+  assert.equal(menu[base+'/'+page].action.path,menu[base].action.path);
+}
+for (const [key,item] of Object.entries(menu)) {
+  if (!key.startsWith(base+'/')) continue;
+  assert.equal('title' in item,false,key+' would flash in Argon');
+  assert.equal(item.hidden,true,key);
+}
 assert.ok(/L.require\('routepilot\.clients_[a-f0-9]{12}'\)/.test(source),'Client access must be lazy-loaded separately');
-console.log('Center: country observations expire and bind runtime/line; six primary routes including isolated client access and legacy compatibility');
+console.log('Center: country observations expire and bind runtime/line; single LuCI entry and preserved V3 routes');

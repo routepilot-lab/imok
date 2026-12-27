@@ -108,6 +108,33 @@ def live_lan_networks(selected, interfaces):
     return [{"interface": name, "network": choices[name]["network"]} for name in selected]
 
 
+def resolve_lan_networks(interfaces, networks):
+    """Use the same subnet and overlap rules before saving and during compilation."""
+    resolved = []
+    if not isinstance(networks, list) or len(networks) != len(interfaces):
+        raise ValueError("所选 LAN 接口尚未全部检测到网段")
+    for index, item in enumerate(networks):
+        if item.get("interface") != interfaces[index]:
+            raise ValueError("LAN 接口与网段不匹配")
+        try:
+            network = ipaddress.IPv4Network(item.get("network", ""), strict=True)
+        except ValueError:
+            raise ValueError("尚未检测到 LAN 网段") from None
+        if (
+            not 16 <= network.prefixlen <= 30
+            or not any(
+                network.subnet_of(ipaddress.ip_network(n))
+                for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
+            )
+            or network.overlaps(ipaddress.ip_network("10.254.239.0/30"))
+        ):
+            raise ValueError("LAN 网段不受支持或与隧道网段重叠")
+        if any(network.overlaps(n) for _, n in resolved):
+            raise ValueError("所选 LAN 网段重叠，未应用新策略")
+        resolved.append((item["interface"], network))
+    return resolved
+
+
 def device_lan(ip, networks):
     try:
         address = ipaddress.IPv4Address(ip)
@@ -119,9 +146,19 @@ def device_lan(ip, networks):
     return matches[0]
 
 
+def selected_exit(main):
+    """Old installations can omit exit. An explicit empty selection stays invalid."""
+    return main.get("exit", "seoul")
+
+
+def expected_exit(main):
+    selected = selected_exit(main)
+    return main.get("expected_" + selected, "") if selected else ""
+
+
 def resolve_exit(main):
     """Preserve all legacy mappings; new selections store the actual UUID."""
-    selected = main.get("exit", "seoul")
+    selected = selected_exit(main)
     raw = main.get("vnet_" + selected, "") if selected in ("default", "seoul", "usa") else selected
     try:
         return str(uuid.UUID(raw))
@@ -232,7 +269,7 @@ def compile_config(cfg, directory, waiting=()):
     backend = main.get("backend", "masque")
     if backend not in ("masque", "worker"):
         raise ValueError("线路类型无效")
-    exit_name = "worker" if backend == "worker" else main.get("exit", "seoul")
+    exit_name = "worker" if backend == "worker" else selected_exit(main)
     vnet = "" if backend == "worker" else resolve_exit(main)
     ipv6_expected = ipv6_proxy_expected(main, vnet)
     ipv6_proxy_warning = ""
@@ -264,31 +301,11 @@ def compile_config(cfg, directory, waiting=()):
         raise ValueError("IPv6 处理方式无效")
     policies = [p for p in cfg["policies"] if p.get("enabled") == "1"]
     networks = main.get("lan_networks")
-    if networks is None:
-        networks = [{"interface": lan, "network": main.get("lan_network", "")}]
     resolved = []
-    if scope == "lan" or main.get("lan_networks") is not None:
-        if not isinstance(networks, list) or len(networks) != len(interfaces):
-            raise ValueError("所选 LAN 接口尚未全部检测到网段")
-        for index, item in enumerate(networks):
-            if item.get("interface") != interfaces[index]:
-                raise ValueError("LAN 接口与网段不匹配")
-            try:
-                network = ipaddress.IPv4Network(item.get("network", ""), strict=True)
-            except ValueError:
-                raise ValueError("尚未检测到 LAN 网段") from None
-            if (
-                not 16 <= network.prefixlen <= 30
-                or not any(
-                    network.subnet_of(ipaddress.ip_network(n))
-                    for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
-                )
-                or network.overlaps(ipaddress.ip_network("10.254.239.0/30"))
-            ):
-                raise ValueError("LAN 网段不受支持或与隧道网段重叠")
-            if any(network.overlaps(n) for _, n in resolved):
-                raise ValueError("所选 LAN 网段重叠，未应用新策略")
-            resolved.append((item["interface"], network))
+    if scope == "lan" or networks is not None:
+        if networks is None:
+            networks = [{"interface": lan, "network": main.get("lan_network", "")}]
+        resolved = resolve_lan_networks(interfaces, networks)
     if scope == "lan":
         policies = [
             dict(

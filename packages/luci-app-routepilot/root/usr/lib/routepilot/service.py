@@ -11,6 +11,7 @@ import subprocess
 import time
 import uuid
 
+from recovery_watch import ConnectRetry
 from runtime import atomic, command, uci_value, RUN, RULES
 from masque_config import (
     LEGACY_PRIORITY,
@@ -29,7 +30,7 @@ from ipv6_plane import (
 )
 
 IPV6_OWNER = RUN / "ipv6-routing-owner"
-from dns_runtime import classification_control
+from dns_runtime import classification_control, refresh_heartbeat
 from domain_sets import classification_fingerprints, migration_commands
 from worker_backend import WorkerLineFailure, WorkerPlane
 
@@ -53,6 +54,60 @@ DNS_STARTUP_SECONDS = 8.0
 DNS_READY_POLL = 0.05
 POLICY_SELECTOR = ("fwmark", f"{MARK:#x}/0xff000000", "lookup", str(TABLE))
 POLICY_RULE = ("from", "all", *POLICY_SELECTOR)
+
+
+def verify_dns_path(spec, route):
+    from dns_diagnostics import probe, TARGETS
+    from native import dns_route
+    index, path = route
+    policy = dict(spec["policies"][index-1])
+    for name in ("dns_domestic", "dns_foreign", "transport"):
+        policy.setdefault(name, spec.get(name))
+    policy.setdefault("china_domains", spec.get("china_domains", ()))
+    for target in TARGETS:
+        if dns_route(target[1], policy)[2] == path:
+            return probe(policy, index-1, target, "udp", timeout=1)["state"] == "ok"
+    return False
+
+
+def dns_quality(run, runtime_id, epoch):
+    # The process heartbeat and actual upstream replies are separate signals.
+    try:
+        state = json.loads((Path(run) / "dns-state.json").read_text())
+        if (state.get("runtime_id"), state.get("table_epoch")) != (runtime_id, epoch):
+            return ()
+        return tuple((policy["index"], path) for policy in state["policies"]
+                     for path, stats in policy.get("outcomes", {}).items() if stats["degraded"])
+    except (AttributeError, KeyError, TypeError, ValueError, OSError):
+        return ()
+
+
+def check_dns_progress(service):
+    epoch = getattr(service, "table_epoch", None)
+    service.dns_degraded = ()
+    if not epoch or not service.runtime_id or dns_state_ready(RUN, service.runtime_id, epoch):
+        if epoch and service.runtime_id:
+            service.dns_degraded = dns_quality(RUN, service.runtime_id, epoch)
+        service._dns_stale = None
+        return
+    now = time.monotonic()
+    key = (service.runtime_id, epoch)
+    previous = getattr(service, "_dns_stale", None)
+    if not previous or previous[0] != key:
+        service._dns_stale = key, now + 12
+        return
+    if now < previous[1] or now < getattr(service, "_dns_retry", 0):
+        return
+    service._dns_stale = key, now + 12
+    if refresh_heartbeat(RUN, *key, service.compiled.get("dns", {})):
+        # A responsive listener with an unwritable status file must not churn.
+        if dns_state_ready(RUN, *key):
+            service._dns_stale = None
+        return
+    if dns_state_ready(RUN, *key) or service.recover_dns_child(stalled=True):
+        service._dns_stale = None
+        return
+    raise RuntimeError("设备 DNS 心跳持续异常，正在恢复接管")
 
 
 def dns_state_ready(run, runtime_id, table_epoch):
@@ -320,7 +375,7 @@ class Service:
         self.update_job = None
         self.worker_failed_nonce = None
         self.recovery_started = None
-        self.recovery_connect_sent = False
+        self.reconnect = ConnectRetry()
         self.recovery_reason = None
         self.connected_since = None
         self.transient_pending_since = None
@@ -329,6 +384,7 @@ class Service:
         self.unknown_since = None
         self.expected_exit = ""
         self.verified_exit = None
+        self.endpoint_proof = None
         self.table_epoch = None
         self.last_fw4_check = None
 
@@ -350,7 +406,7 @@ class Service:
         if self.unknown_since is None:
             self.unknown_since = time.monotonic()
         self.recovery_started = None
-        self.recovery_connect_sent = False
+        self.reconnect.state = None
         self.recovery_reason = None
 
     def verify_unknown_exit(self, vnet, expected, *, timeout=UNKNOWN_PROBE_SECONDS):
@@ -363,7 +419,13 @@ class Service:
             if timeout <= 0 or not ipaddress.IPv4Address(expected).is_global:
                 raise ValueError("missing confirmed exit")
             started = time.monotonic()
-            observed = ipaddress.IPv4Address(self.plane.probe(strict=True, timeout=timeout))
+            budget=getattr(self,"incident",None)
+            if budget:
+                from probe_budget import admission
+                with admission(budget.path.parent,"final"):
+                    observed=ipaddress.IPv4Address(self.plane.probe(strict=True,timeout=timeout))
+            else:
+                observed = ipaddress.IPv4Address(self.plane.probe(strict=True, timeout=timeout))
             if str(observed) != expected or time.monotonic() - started > timeout:
                 raise ValueError("exit unconfirmed")
         except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
@@ -375,6 +437,9 @@ class Service:
         guarded = bool(self.egress_guard.selectors)
         state = read_status(cli, timeout=GUARDED_STATUS_TIMEOUT if guarded else None)
         self.last_status_check = time.monotonic()
+        incident = getattr(self, "incident", None)
+        if incident:
+            incident.link(state is TunnelStatus.CONNECTED)
         if state is TunnelStatus.UNKNOWN:
             self.note_unknown_status()
             if not guarded and self.compiled:
@@ -383,6 +448,20 @@ class Service:
         self.unknown_since = None
         now = self.last_status_check
         if state is TunnelStatus.CONNECTED:
+            if (self.transient_pending_since is not None or self.recovery_started is not None) and self.exit_ip and self.compiled is not None:
+                incident = getattr(self, "incident", None)
+                plane = self.plane
+                try:
+                    def verify():
+                        return plane.probe(strict=True, timeout=2)
+                    proof = incident.observe(("blip", self.runtime_id, self.table_epoch,
+                                              self.transient_pending_since),verify) if incident else verify()
+                except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
+                    proof = False
+                if proof != self.exit_ip:
+                    if proof or self.transient_pending_since is None or now - self.transient_pending_since >= TRANSIENT_PENDING_GRACE:
+                        raise TunnelPending(self.recovery_reason)
+                    return
             if (
                 self.transient_pending_since is not None
                 or self.bootstrap_resolv_restored
@@ -390,9 +469,13 @@ class Service:
             ) and hasattr(self.plane, "sync_tunnel_resolv"):
                 self.plane.sync_tunnel_resolv()
             self.bootstrap_resolv_restored = False
+            # A withdrawn plane must pass _apply's strict exit check first.
+            if self.compiled is None and self.recovery_started is not None and self.exit_ip:
+                return
             self.transient_pending_since = None
             self.recovery_started = None
-            self.recovery_connect_sent = False
+            if self.reconnect.incident is None:
+                self.reconnect = ConnectRetry()
             self.recovery_reason = None
             if self.connected_since is None:
                 self.connected_since = now
@@ -413,19 +496,28 @@ class Service:
         if self.recovery_reason is None:
             self.recovery_reason = state
         # RecoveryWatch in the supervisor owns the shared pending/unknown deadline.
-        if state is TunnelStatus.DISCONNECTED and not self.recovery_connect_sent:
-            self.recovery_connect_sent = True
-            try:
-                cli("connect", check=False)
-            except (OSError, RuntimeError, subprocess.TimeoutExpired):
-                pass
+        self.reconnect.state = state.value
+        incident = getattr(self, "incident", None)
+        if incident:
+            incident.degraded()
+            self.reconnect.incident = incident
+        if state is TunnelStatus.DISCONNECTED:
+            from line_executor import dispatch
+
+            check = getattr(self, "connect_check", None)
+
+            def retry(*args, **options):
+                return dispatch(check, lambda: cli(*args, **options), run=RUN)
+
+            self.reconnect.disconnected(retry)
         if not guarded and self.compiled is not None and was_established:
             if self.transient_pending_since is None:
                 self.transient_pending_since = now
-            if now - self.transient_pending_since < TRANSIENT_PENDING_GRACE:
+            if (now - self.transient_pending_since < TRANSIENT_PENDING_GRACE
+                    and not (incident and incident.flapping())):
                 return
             self.transient_pending_since = None
-        raise TunnelPending(self.recovery_reason, connect_sent=self.recovery_connect_sent)
+        raise TunnelPending(self.recovery_reason, connect_sent=bool(self.reconnect.attempts))
 
     def suspend_capture(self, *, protection_reason="reconnect"):
         direct = self.withdraw(protection_reason=protection_reason)
@@ -571,9 +663,10 @@ class Service:
         self.recovery_reason = None
         self.unknown_since = None
         self.verified_exit = None
+        self.endpoint_proof = None
         self.expected_exit = ""
         self.recovery_started = None
-        self.recovery_connect_sent = False
+        self.reconnect = ConnectRetry()
         clean = True
         if self.update_job and self.update_job.poll() is None:
             try:
@@ -696,7 +789,8 @@ class Service:
         if self.backend != "worker":
             self.plane.protocol_preference = cfg["main"].get("warp_protocol", "auto")
         try:
-            state = self.plane.connect(compiled["vnet"])
+            options = {"retry": self.reconnect} if self.backend == "masque" else {}
+            state = self.plane.connect(compiled["vnet"], **options)
         except UnknownTunnelStatus:
             self.note_unknown_status()
             raise
@@ -714,15 +808,28 @@ class Service:
         expected = (
             "" if self.backend == "worker" else cfg["main"].get("expected_" + compiled["exit"], "")
         )
+        # Recheck the same exit immediately before capture, even if the automatic
+        # trial used an observed baseline rather than a configured address.
+        proof = self.endpoint_proof
+        after_trial = (self.backend == "masque" and proof is not None
+                       and proof[0] is self.plane and proof[1] == compiled["vnet"])
+        if after_trial:
+            if state is not TunnelStatus.CONNECTED or self.plane.protocol != "MASQUE":
+                raise UnknownTunnelStatus()
+            expected = expected or proof[2]
         if state is TunnelStatus.UNKNOWN:
             self.exit_ip = self.verify_unknown_exit(compiled["vnet"], expected)
         else:
             self.unknown_since = None
-            self.exit_ip = (
-                self.plane.probe(strict=True)
-                if guarded and self.backend == "masque"
-                else self.plane.probe()
-            )
+            incident=getattr(self,"incident",None)
+            if self.backend=="masque" and incident and (incident.number or after_trial or guarded):
+                from probe_budget import admission
+                with admission(incident.path.parent,"final"):
+                    self.exit_ip=self.plane.probe(strict=True)
+            elif after_trial or (self.backend=="masque" and guarded):
+                self.exit_ip=self.plane.probe(strict=True)
+            else:
+                self.exit_ip=self.plane.probe()
         observed_ip = ipaddress.IPv4Address(self.exit_ip)
         if guarded and not observed_ip.is_global:
             raise ValueError("未确认可用的公网出口，断网保护保持阻断")
@@ -731,9 +838,16 @@ class Service:
         if compiled.get("ipv6_proxy"):
             if self.backend != "masque":
                 raise ValueError("当前备用线路不支持 IPv6 代理")
-            self.plane.prepare_ipv6()
-            self.ipv6_exit_ip = self.plane.probe_ipv6(compiled["ipv6_proxy_expected"])
-            self.ipv6_verified_at = time.monotonic()
+            if getattr(self, "incident", None) is not None:
+                # Keep local route/conflict checks on the single writer.
+                # Only the external proof can run after IPv4 capture.
+                if not self.ipv6_guard.active or self.ipv6_guard.state != "blocking":
+                    raise RuntimeError("未确认 IPv6 阻断，取消接管")
+                self.plane.prepare_ipv6(gated=True)
+            else:
+                self.plane.prepare_ipv6()
+                self.ipv6_exit_ip = self.plane.probe_ipv6(compiled["ipv6_proxy_expected"])
+                self.ipv6_verified_at = time.monotonic()
         # Never change the original UCI or boot enablement. Pause its runtime only.
         taking_phone = any(
             d["mode"] != "direct"
@@ -830,18 +944,25 @@ class Service:
             if compiled.get("ipv6_proxy"):
                 clear_ipv6_conntrack(compiled["devices"], command, net)
         except Exception:
-            if self.backend != "worker":
+            # An attached supervisor always withdraws unsafe state (even
+            # without a restart credit). Never stop the same plane here too.
+            if self.backend != "worker" and getattr(self, "incident", None) is None:
                 self.stop(restore=False)
             raise
+        self.endpoint_proof = None
         self.expected_exit = expected
         self.transient_pending_since = None
         self.last_status_check = time.monotonic()
-        if state is TunnelStatus.CONNECTED and self.connected_since is None:
-            self.connected_since = self.last_status_check
+        if state is TunnelStatus.CONNECTED:
+            self.recovery_started = self.recovery_reason = None
+            if self.connected_since is None:
+                self.connected_since = self.last_status_check
         if self.backend == "masque" and observed_ip.is_global:
             self.verified_exit = (self.plane, compiled["vnet"], self.exit_ip)
 
     def confirm_egress_ready(self):
+        # Only the explicit IPv6 failure branch may exempt IPv4 from waiting.
+        self.ipv6_only_wait = False
         ipv6 = getattr(self, "ipv6_guard", None)
         ipv6_active = bool(ipv6 and ipv6.active and self.compiled and self.compiled.get("ipv6_proxy"))
         if not self.egress_guard.selectors and not ipv6_active:
@@ -879,16 +1000,55 @@ class Service:
                     timeout = 3 if ipv6_deadline is None else min(3, ipv6_deadline - time.monotonic() - UNKNOWN_RENEWAL_RESERVE)
                     if timeout <= 0:
                         raise TimeoutError("IPv6 防泄漏续期预算已用尽")
-                    self.ipv6_exit_ip = self.plane.probe_ipv6(self.compiled["ipv6_proxy_expected"], timeout=timeout)
-                    self.ipv6_verified_at = time.monotonic()
+                    owner = getattr(self, "incident", None)
+                    expected = tuple(self.compiled["ipv6_proxy_expected"])
+                    if owner is None:
+                        self.ipv6_exit_ip = self.plane.probe_ipv6(list(expected), timeout=timeout)
+                        self.ipv6_verified_at = time.monotonic()
+                    else:
+                        key = (self.runtime_id, self.table_epoch, id(self.plane),
+                               getattr(self.plane, "client_pid", None), expected,
+                               getattr(self, "unknown_since", None))
+                        proof = owner.ipv6_proof(key, self.plane, expected, timeout)
+                        if not proof:
+                            # While refreshing a valid lease leave its existing
+                            # expiry untouched. Never renew with pending data.
+                            if (proof is None and deadline is None and self.ipv6_exit_ip
+                                    and ipv6.state == "ready"
+                                    and time.monotonic() - self.ipv6_verified_at < 9):
+                                return True
+                            raise TimeoutError("IPv6 出口尚未确认")
+                        self.ipv6_exit_ip, self.ipv6_verified_at = proof
                 self.plane.check_ipv6(deadline=ipv6_deadline)
                 ipv6.allow(deadline=ipv6_deadline)
                 self.ipv6_proxy_warning = ""
             except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired):
                 ipv6.block()
+                self.ipv6_only_wait = True
                 self.ipv6_proxy_warning = "IPv6 出口尚未确认，IPv6 保持阻断；IPv4 保留当前线路"
                 self.ipv6_exit_ip = ""
                 return False
+        return True
+
+    def recover_dns_child(self, *, stalled=False):
+        # Only repair a failed child for the exact still-installed capture table.
+        # A new epoch or failed listener check goes through full withdrawal.
+        coord = getattr(self, "coordinator", None)
+        now = time.monotonic()
+        if not (coord and (coord.active or stalled) and not coord.stopping() and self.runtime_id
+                and self.table_epoch and now >= getattr(self, "_dns_retry", 0)):
+            return False
+        self._dns_retry = now + 60
+        self.egress_guard.block("dns_not_ready")
+        if self.ipv6_guard.active:
+            self.ipv6_guard.block()
+        coord.record("dns")
+        self.dns.stop()
+        (RUN / "dns-state.json").unlink(missing_ok=True)
+        spec = dict(self.compiled["dns"], runtime_id=self.runtime_id, table_epoch=self.table_epoch)
+        _write_dns_spec(spec)
+        self.dns.start(RUN / "dns.json")
+        self._wait_dns_ready(self.runtime_id, self.table_epoch)
         return True
 
     def health(self):
@@ -898,7 +1058,7 @@ class Service:
         if log.exists() and log.stat().st_size > 2 * 1024 * 1024:
             log.write_text("")
         try:
-            if not self.dns.alive():
+            if not self.dns.alive() and not self.recover_dns_child():
                 raise RuntimeError("设备 DNS 已停止，将撤回当前线路接管")
             if self.backend != "worker":
                 self.tunnel_ready()
@@ -906,6 +1066,7 @@ class Service:
                 self.plane.optimize()
             # Always check forwarding integrity.
             self.check_capture()
+            check_dns_progress(self)
         except WorkerLineFailure:
             raise
         except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:

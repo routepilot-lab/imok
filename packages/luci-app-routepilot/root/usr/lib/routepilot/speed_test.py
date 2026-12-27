@@ -2,6 +2,7 @@
 
 import fcntl
 import ipaddress
+import math
 import json
 import os
 from pathlib import Path
@@ -31,11 +32,18 @@ CPU_STAT = Path("/proc/stat")
 IDENTITY = ("runtime_id", "generation", "applied_nonce", "exit", "exit_ip", "backend", "protocol")
 
 
+def waiting(value):
+    return (value.get("recovering") or value.get("line_wait")
+            or value.get("tunnel_status") in ("pending", "unknown")
+            or value.get("egress_guard") in ("blocking", "unverified"))
+
+
 def status():
     value = json.loads((RUN / "status.json").read_text())
     if (
         not isinstance(value, dict)
         or value.get("state") != "running"
+        or waiting(value)
         or not isinstance(value.get("time"), (int, float))
         or not -1 <= time.time() - value["time"] <= 15
     ):
@@ -46,7 +54,7 @@ def status():
 
 
 def same_line(before, after):
-    return all(before.get(k) == after.get(k) for k in IDENTITY)
+    return not waiting(before) and not waiting(after) and all(before.get(k) == after.get(k) for k in IDENTITY)
 
 
 def route(backend, path):
@@ -101,6 +109,14 @@ def download_rates(samples, duration):
     buckets = [0] * DOWNLOAD_SECONDS
     for offset, size in samples:
         buckets[min(int(offset), len(buckets) - 1)] += size
+    # A gap can straddle two second boundaries without producing two
+    # empty buckets. Use arrival times before rounding for the stall flag.
+    previous = longest_gap = 0.0
+    for offset, size in samples:
+        if size > 0:
+            longest_gap = max(longest_gap, offset - previous)
+            previous = offset
+    longest_gap = max(longest_gap, duration - previous)
     stable_start = DOWNLOAD_SECONDS - 5
     completed_seconds = min(int(duration + 0.000001), DOWNLOAD_SECONDS)
     complete = buckets[:completed_seconds]
@@ -110,6 +126,10 @@ def download_rates(samples, duration):
         stable_mbps=round(sum(stable) * 8 / len(stable) / 1_000_000, 2)
         if len(stable) == 5
         else None,
+        max_gap_ms=round(longest_gap * 1000, 3),
+        transfer_stalled=longest_gap >= 2,
+        seconds_bytes=complete,
+        seconds_mbps=[round(size * 8 / 1_000_000, 2) for size in complete],
         peak_mbps=round(max(complete) * 8 / 1_000_000, 2) if complete else None,
     )
 
@@ -205,6 +225,8 @@ def stream_download(execute, path_options, deadline, budget, cancelled):
                     child.kill()
                     child.wait()
         duration = max(0, min(finished, end) - first) if first is not None else 0
+        if stop == "duration" and duration + 0.001 < DOWNLOAD_SECONDS:
+            stop = "timeout"
         report = child.stderr.read().decode("ascii", "replace").strip()
         if stop == "eof":
             fields = report.split()
@@ -215,7 +237,7 @@ def stream_download(execute, path_options, deadline, budget, cancelled):
                 if total < sample_limit:
                     stop = "short"
             else:
-                stop = "duration"
+                stop = "timeout"
         if total == sample_limit and stop != "cancelled":
             stop = "budget" if sample_limit == budget else "sample_limit"
         return total, duration, stop, download_rates(samples, duration)
@@ -278,18 +300,33 @@ def measure_path(backend, path, expected, deadline, budget=PATH_BUDGET, cancelle
     if (first_ip == expected) != (path == "proxy"):
         return dict(path=path, state="invalid", bytes=0, message="测速路径与已确认出口不一致")
     latency = []
+    timeouts = 0
     for _ in range(5):
         if cancelled():
             return dict(path=path, state="cancelled", bytes=0)
-        reply = request(
-            execute,
-            path_options,
-            TRACE,
-            deadline,
-            options=("-o", "/dev/null", "-w", "%{time_appconnect}", "--max-filesize", "4096"),
-        )
-        if reply.returncode == 0:
-            latency.append(float(reply.stdout) * 1000)
+        try:
+            reply = request(
+                execute, path_options, TRACE, deadline,
+                options=("-o", "/dev/null", "-w", "%{time_appconnect}", "--max-filesize", "4096"),
+            )
+            if reply.returncode == 28:
+                timeouts += 1
+            elif reply.returncode == 0:
+                ms = float(reply.stdout) * 1000
+                if math.isfinite(ms) and ms > 0:
+                    latency.append(ms)
+        except (TimeoutError, subprocess.TimeoutExpired):
+            timeouts += 1
+        except (TypeError, ValueError):
+            continue
+    metadata.update(
+        connect_attempts=5, connect_successes=len(latency), connect_timeouts=timeouts,
+        unstable=len(latency) < 4,
+        connect_spread_ms=round(max(latency) - min(latency), 2) if latency else None,
+    )
+    if not latency:
+        return dict(path=path, bytes=0, state="error", exit_ip=first_ip,
+                    message=f"HTTPS 建连成功 0/5，超时 {timeouts} 次", **metadata)
     before_cpu = cpu_times()
     total, elapsed, stop, rates = stream_download(
         execute, path_options, deadline, budget, cancelled
@@ -304,13 +341,27 @@ def measure_path(backend, path, expected, deadline, budget=PATH_BUDGET, cancelle
         confirmed = None
     if confirmed != first_ip:
         return dict(row, state="invalid", message="测速期间出口发生变化或无法确认")
+    if stop == "timeout":
+        return dict(row, state="error", message="下载超时，样本不可用", stop_reason=stop,
+                    short_sample=True, ranking_eligible=False, **rates)
     if not total or elapsed <= 0 or stop in ("error", "short") or not latency:
         return dict(row, state="error", message="测速目标未返回有效测量")
+    seconds = rates.get("seconds_bytes", rates.get("seconds_mbps", []))
+    longest = run = 0
+    for rate in seconds:
+        run = 0 if rate else run + 1
+        longest = max(longest, run)
+    if rates.get("transfer_stalled"):
+        longest = max(longest, 2)
+    row.update(unstable=row["unstable"] or longest >= 2, stalled_seconds=longest,
+               valid_seconds=sum(rate > 0 for rate in seconds))
+    row["ranking_eligible"] = rates.get("stable_mbps") is not None and not row["unstable"]
     return dict(
         row,
         state="done",
         elapsed=round(elapsed, 3),
         measurement_version=2,
+        short_sample=rates.get("stable_mbps") is None,
         stop_reason=stop,
         https_connect_median_ms=round(median_number(latency), 2),
         https_connect_worst_ms=round(max(latency), 2),

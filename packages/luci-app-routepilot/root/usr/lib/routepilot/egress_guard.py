@@ -128,12 +128,32 @@ def boot_config():
     return cfg
 
 
-def present():
+def owned_tables():
     tables = json.loads(command(["nft", "-j", "list", "tables"], timeout=5).stdout)["nftables"]
-    return any(
-        item.get("table", {}).get("name") == TABLE and item["table"].get("family") == "inet"
+    from ipv6_plane import GUARD_TABLE
+
+    return {
+        item["table"]["name"]
         for item in tables
-    )
+        if item.get("table", {}).get("family") == "inet"
+        and item["table"]["name"] in (TABLE, GUARD_TABLE)
+    }
+
+
+def present():
+    return TABLE in owned_tables()
+
+
+def remove_guards():
+    """Full uninstall only. Never drop either lease during a stop or upgrade."""
+    from ipv6_plane import OWNER
+
+    tables = owned_tables()
+    if tables:
+        transact("".join(f"delete table inet {name}\n" for name in sorted(tables)))
+        if owned_tables():
+            raise RuntimeError("未能确认已撤销全部断网保护")
+    OWNER.unlink(missing_ok=True)
 
 
 def transact(text, *, timeout=5):
@@ -308,7 +328,6 @@ if __name__ == "__main__":
         cfg = boot_config()
         Guard().configure(cfg)
     elif sys.argv[1:] == ["remove"]:
-        if present():
-            transact(f"delete table inet {TABLE}\n")
+        remove_guards()
     else:
         raise SystemExit("Usage: egress_guard.py boot|remove")

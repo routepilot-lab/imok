@@ -8,7 +8,7 @@ import time
 import uuid
 
 from diagnostics import snapshot
-from masque_config import resolve_exit
+from masque_config import expected_exit, resolve_exit
 from mplane import EXIT_SELECTION_MISMATCH, cli
 from public_errors import ControlError
 from runtime import RUN, atomic, read_config
@@ -144,7 +144,7 @@ def run_pending(main, service):
                 selected = parse_selected_network(bounded_cli("vnet", "--no-paginate").stdout)
                 if read_status(bounded_cli) is not TunnelStatus.CONNECTED or selected != vnet:
                     raise ControlError("检测期间 WARP 状态或出口已变化，请重试")
-                expected = main.get("expected_" + main.get("exit", "seoul"))
+                expected = expected_exit(main)
                 message = "无法核对检测结果中的公网 IPv4 与配置的预期地址"
                 if expected and ipaddress.IPv4Address(expected) != ipaddress.IPv4Address(ip):
                     raise ControlError("实际公网 IPv4 与已设置的预期地址不一致")

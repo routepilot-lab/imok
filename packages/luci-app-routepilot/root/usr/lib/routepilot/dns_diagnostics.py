@@ -67,7 +67,7 @@ def recv_exact(conn, size, deadline):
     return bytes(data)
 
 
-def probe(policy, index, target, protocol):
+def probe(policy, index, target, protocol, *, timeout=8):
     category, domain = target
     server, _, selected_route = dns_route(domain, policy)
     result = dict(
@@ -88,12 +88,12 @@ def probe(policy, index, target, protocol):
         addresses=[],
     )
     query = make_query(domain)
-    started, deadline = time.monotonic(), time.monotonic() + 8
+    started, deadline = time.monotonic(), time.monotonic() + timeout
     try:
         with socket.socket(
             socket.AF_INET, socket.SOCK_STREAM if protocol == "tcp" else socket.SOCK_DGRAM
         ) as conn:
-            conn.settimeout(8)
+            conn.settimeout(timeout)
             conn.connect(("127.0.0.1", policy["port"]))
             if protocol == "tcp":
                 conn.sendall(struct.pack("!H", len(query)) + query)

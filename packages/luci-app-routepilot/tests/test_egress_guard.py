@@ -16,6 +16,46 @@ import native
 from connection_events import record
 
 
+class UninstallGuard(unittest.TestCase):
+    def test_remove_both_tables_and_owner_only_after_verification(self):
+        import ipv6_plane
+
+        with (
+            tempfile.TemporaryDirectory() as d,
+            patch.object(ipv6_plane, "OWNER", Path(d) / "owner"),
+        ):
+            owner = ipv6_plane.OWNER
+            owner.touch()
+            full = SimpleNamespace(
+                stdout=json.dumps(
+                    {
+                        "nftables": [
+                            {"table": dict(family="inet", name=name)}
+                            for name in ("unrelated", guard.TABLE, ipv6_plane.GUARD_TABLE)
+                        ]
+                    }
+                )
+            )
+            empty = SimpleNamespace(stdout='{"nftables":[]}')
+            with (
+                patch.object(guard, "command", side_effect=[full, full]),
+                patch.object(guard, "transact"),
+            ):
+                with self.assertRaises(RuntimeError):
+                    guard.remove_guards()
+                self.assertTrue(owner.exists())
+            with (
+                patch.object(guard, "command", side_effect=[full, empty, empty]),
+                patch.object(guard, "transact") as tx,
+            ):
+                guard.remove_guards()
+                guard.remove_guards()
+                tx.assert_called_once_with(
+                    "delete table inet routepilot_egress_guard\ndelete table inet routepilot_ipv6_guard\n"
+                )
+                self.assertFalse(owner.exists())
+
+
 def configuration(scope="devices"):
     return {
         "main": {
@@ -52,6 +92,7 @@ class EgressGuardTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.run = Path(temp.name)
+        self.enterContext(patch("endpoint_control.RUN", self.run))
         target = patch.object(guard, "RUN", self.run)
         target.start()
         self.addCleanup(target.stop)

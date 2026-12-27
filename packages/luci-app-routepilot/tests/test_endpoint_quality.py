@@ -1,5 +1,6 @@
 """Exercise handshake ranking and candidate constraints without network access."""
 
+import os
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -12,6 +13,30 @@ from public_errors import ControlError
 
 
 class EndpointQualityTests(unittest.TestCase):
+    def test_worker_binds_results_to_line_generation_and_pool(self):
+        targets = ["162.159.197.2:443"]
+        start = dict(runtime_id="line", endpoint_generation="first")
+        data = SimpleNamespace(stdout='{"transport":"tls_tcp","rows":[]}')
+        for latest, entries, state in (
+            (start, targets, "done"),
+            (dict(start, runtime_id="other"), targets, "stale"),
+            (dict(start, endpoint_generation="second"), targets, "stale"),
+            (start, [], "stale"),
+        ):
+            with (
+                patch.object(quality, "status", side_effect=[start, latest]),
+                patch.object(quality, "candidates", side_effect=[targets, entries]),
+                patch.object(quality, "net", return_value=data),
+                patch.object(quality, "publish") as publish,
+            ):
+                quality.worker(os.open(os.devnull, os.O_WRONLY))
+                result = publish.call_args.args[0]
+                self.assertEqual(result["state"], state)
+                if state == "done":
+                    self.assertEqual(result["runtime_id"], "line")
+                    self.assertEqual(result["endpoint_generation"], "first")
+                    self.assertEqual(result["candidate_entries"], targets)
+
     def test_only_existing_ipv4_candidates_are_admitted(self):
         value = dict(entries=["1.1.1.1:443", "1.1.1.1:443", "[2606:4700:4700::1111]:443"])
         with patch.object(quality, "optional", return_value=(value, False)):

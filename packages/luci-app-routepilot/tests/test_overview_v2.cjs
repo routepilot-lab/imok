@@ -52,6 +52,16 @@ const cases=String.raw`
  await tick();
  assert.ok(chart.children.at(-1).attrs.title.includes('代理上传 12 B'),'same combined total can have changed upload/download labels');
  assert.ok(node.find(e=>e.tag==='p'&&e.textContent.includes('连接异常')&&e.textContent.includes('持续内存压力')&&e.textContent.includes('504 MiB')&&e.textContent.includes('40 MiB')));
+ current={...connected,time:Math.floor(Date.now()/1000)-3,recovering:true,retry:{reason:'connect_timeout',action:'connect',seconds:12,attempts:2},message:'等待恢复'};
+ connectionEvents=[{time:now,state:'error',recovering:true,retry:{reason:'connect_failed',attempts:1},control_path:'repaired'}];
+ await tick();
+ assert.match(node.querySelector('.rp-status-badge').textContent,/正在恢复/);
+ assert.doesNotMatch(node.textContent,/隧道已连接/);
+ assert.match(node.textContent,/重连命令超时.*重连 2 次.*[89] 秒后重试/);
+ assert.match(node.textContent,/重连命令失败.*重连 1 次.*已修复/);
+ current={...current,state:'error',time:Date.now()/1000,retry:{reason:'connecting',attempts:0,action:'rebuild',seconds:60}};
+ await tick();assert.match(node.textContent,/客户端正在连接.*(59|60) 秒后重建/);
+ current=connected;await tick();assert.doesNotMatch(node.textContent,/秒后重建/);
  const validDate=traffic.today;
  traffic={...traffic,today:'2026-02-30'};
  await tick();

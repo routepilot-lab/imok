@@ -36,3 +36,21 @@ PYTHONDONTWRITEBYTECODE=1 python3 packages/luci-app-routepilot/tools/check_all.p
 不要运行opkg安装、服务启停、生产开关、DNS清理、Cloudflare写操作或恢复流程来验证此预览。
 
 `.local/fixtures/` 保存复测必需的既有 LuCI 核心与 Argon 样式输入，不能当历史测试缓存删除；新截图和检查结果仍写入各自的证据目录。
+
+## 内嵌 V3 回归测试
+
+从仓库根目录运行本地服务。正式页面从 LuCI 菜单引用的视图读取，测试服务只在本机提供合成数据。切换路由或刷新页面会重新装入样例。请勿输入真实凭据或上传真实备份。
+
+```sh
+python3 -B packages/luci-app-routepilot/tools/ui_preview/server.py --port 18767
+```
+
+访问 [V3 概览](http://127.0.0.1:18767/cgi-bin/luci/admin/services/routepilot/overview)。另开一个终端执行下列检查。将 PLAYWRIGHT_CORE 指向本机安装的 playwright-core 模块，CHROME 指向本机 Chrome 可执行文件。省略 LUCI_CORE 时使用预览器的 DOM 适配器。
+
+```sh
+LUCI_CORE="$PWD/.local/fixtures/luci.js" node packages/luci-app-routepilot/tools/ui_preview/v3-audit.cjs
+```
+
+脚本仅允许浏览器访问 127.0.0.1 的 18767 端口。提供匹配的本地核心文件时，脚本只提取类定义和 DOM 生成逻辑，不启动 LuCI 会话。表单、轮询、UCI 提交、后端命令及状态回执均由本机适配器提供。测试包含四种宽度、明暗外观、36 项索引、六张表单的提交路径、开关确认、失败回执、未保存编辑、设备和客户端。真实固件中的表单校验、权限、服务和外部网络仍需独立验收。
+
+4.0.0-6 在同一脚本中增加了首装、下载失败重试、已备妥安装、未安装时离线与回滚、异常规则审核、三种 IPv6 策略和保存刷新、主线入口与智能优选草稿断言。预览参数包括 `runtime-missing`、`runtime-download-failed`、`runtime-ready`、`candidate`、`ipv6-direct`、`ipv6-proxy`、`smart` 和 `staged`。

@@ -251,6 +251,7 @@ class WorkerIntegration(unittest.TestCase):
             tempfile.TemporaryDirectory() as d,
             patch.object(w, "RUN", Path(d)),
             patch.object(w, "require_test", return_value=NODE),
+            patch("endpoint_control.RUN", Path(d)),
             patch.object(masque, "read_config", return_value={"main": {"enabled": "1"}}),
             patch.object(masque, "command") as cmd,
             patch("sys.stdout", new_callable=io.StringIO),

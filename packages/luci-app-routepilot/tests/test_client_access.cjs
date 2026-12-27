@@ -43,7 +43,7 @@ assert.ok(Client.prototype instanceof Base);
  let release,reads=0,draws=[];
  const fakeRoot={isConnected:true,setAttribute(){},removeAttribute(){},querySelectorAll(){return [];}};
  const make=new Function('root','fs','self','bindRequest','ensurePrepared','draw','message',
-  'var inFlight=false,refreshing=false,refreshSerial=0,data={clients:[]};'+moduleSource.slice(moduleSource.indexOf('  function request(action, payload)'),moduleSource.indexOf('  function newClient('))+';return {request,refresh,data:()=>data};');
+  'var inFlight=false,refreshing=false,refreshSerial=0,pendingRevocation=null,data={clients:[]};'+moduleSource.slice(moduleSource.indexOf('  function request(action, payload)'),moduleSource.indexOf('  function newClient('))+';return {request,refresh,data:()=>data};');
  const api=make(fakeRoot,{write:()=>Promise.resolve(),exec:()=>Promise.resolve({code:0,stdout:'{"request_id":"test"}'})},{load:()=>++reads===1?new Promise(resolve=>{release=resolve;}):Promise.resolve({clients:[{id:'new'}]})},()=>({id:'test',token:'test',text:'{}'}),()=>Promise.resolve(),()=>draws.push(true),()=>{});
  const oldRead=api.refresh(true);await api.request('edit',{});await api.refresh(false);release({clients:[{id:'old'}]});await oldRead;
  assert.equal(api.data().clients[0].id,'new','a list read started before edit must not replace post-edit state');assert.equal(reads,2);assert.equal(draws.length,1);

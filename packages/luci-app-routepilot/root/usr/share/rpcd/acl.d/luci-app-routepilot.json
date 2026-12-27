@@ -6,6 +6,9 @@
         "routepilot"
       ],
       "file": {
+        "/var/run/routepilot/config-epoch": [
+          "read"
+        ],
         "/var/run/routepilot/status.json": [
           "read"
         ],
@@ -146,6 +149,9 @@
           "write"
         ],
         "/var/run/routepilot/requests/organization-input-*.json": [
+          "write"
+        ],
+        "/var/run/routepilot/requests/settings-input-*.json": [
           "write"
         ],
         "/var/run/routepilot/requests/rules-input-*.json": [

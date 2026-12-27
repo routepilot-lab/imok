@@ -28,6 +28,7 @@ def digest(path):
 PUBLIC_DOCS = {
     "docs/CLIENT_ACCESS.md",
     "docs/FAQ.md",
+    "docs/UI_LAYOUT.md",
     "docs/HARDWARE_ACCEPTANCE.md",
     "docs/HISTORICAL_MANUAL_INSTALL.md",
     "docs/INSTALL_KIT.md",
@@ -56,6 +57,10 @@ PUBLIC_TOP = {
 PUBLIC_IMAGES = {
     "docs/images/imok-overview.png",
     "docs/images/imok-clients.png",
+    "docs/images/imok-cover.png",
+    "docs/images/imok-endpoint.png",
+    "docs/images/imok-diagnostics.png",
+    "docs/images/imok-rules.png",
     "docs/images/imok-workers.png",
     "docs/images/imok-client-protocol.png",
     "docs/images/imok-device-traffic.png",
@@ -371,13 +376,13 @@ if isinstance(error, str) and (
     print(error)
 ' "$helper_status" 2>/dev/null) || summary=
     if [ "$summary" = queued ]; then
-        echo 'WARP 安装任务已提交。请到 LuCI → 服务 → imOK → WARP 安装与更新查看进度。'
+        echo 'WARP 安装任务已提交。请到 LuCI → 服务 → imOK 分流助手 → 系统维护 → 安装与更新查看进度。'
     else
         if [ -n "$summary" ]; then printf 'WARP 安装暂未开始：%s。\n' "$summary"; fi
-        echo 'imOK 已安装，WARP 后台安装任务未获确认。请到 LuCI → 服务 → imOK → WARP 安装与更新查看状态，需要时可重试。'
+        echo 'imOK 已安装，WARP 后台安装任务未获确认。请到 LuCI → 服务 → imOK 分流助手 → 系统维护 → 安装与更新查看状态，需要时可重试。'
     fi
 else
-    echo 'imOK 已安装。请到 LuCI → 服务 → imOK → WARP 安装与更新继续设置。'
+    echo 'imOK 已安装。请到 LuCI → 服务 → imOK 分流助手 → 系统维护 → 安装与更新继续设置。'
 fi
 exit 0
 """

@@ -1,6 +1,7 @@
 import hashlib
 import contextlib
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -66,6 +67,56 @@ class ConfigBackup(unittest.TestCase):
         b.INPUT.write_text(json.dumps({"request_id": "a" * 32, "payload": payload}))
         return b.import_settings("a" * 32 + ":" + hashlib.sha256(b.INPUT.read_bytes()).hexdigest())
 
+    def test_portable_fields_match_preview_and_shipped_defaults(self):
+        package = Path(__file__).resolve().parents[1]
+        assets = package / "htdocs/luci-static/resources/routepilot"
+        source = next(assets.glob("page_backup_*.js")).read_text()
+        for kind, fields in (("main", b.MAIN_FIELDS), ("policy", b.POLICY_FIELDS)):
+            match = re.search(r"const " + kind + r"Fields = new Set\(\s*'([^']+)'", source)
+            self.assertEqual(set(match[1].split()), fields)
+        defaults = (package / "root/etc/config/routepilot").read_text()
+        self.assertLessEqual(set(re.findall(r"option (\w+)", defaults)), b.MAIN_FIELDS)
+
+    def test_only_portable_fields_cross_a_backup_boundary(self):
+        main, policy = self.doc["sections"]
+        dynamic = "expected_" + "a" * 32
+        known = {dynamic: "192.0.2.10", "vnet_usa": "old", "custom_proxy_domains": ["example.org"]}
+        main.update(known)
+        main.update(api_token="EXCLUDED", vnet_secret="EXCLUDED", mode="EXCLUDED",
+                    expected_password="EXCLUDED")
+        policy.update(private_key="EXCLUDED", dns_domestic="EXCLUDED", name="phone")
+        policy[".extra"] = "EXCLUDED"
+        raw = json.dumps({"values": {row[".name"]: row for row in (main, policy)}})
+        with patch.object(b, "command", return_value=SimpleNamespace(stdout=raw)):
+            backup = b.export()
+        self.assertNotIn("EXCLUDED", json.dumps(backup))
+        legacy = dict(format="routepilot-masque-v2", sections=[main, policy])
+        for doc in (legacy, self.doc, backup):
+            rows, _ = b.validate(doc)
+            self.assertNotIn("EXCLUDED", b.render(rows))
+            self.assertEqual({key: rows[0][key] for key in known}, known)
+            self.assertEqual(rows[1]["name"], "phone")
+
+    def test_smart_backup_round_trip_and_staged_reexport(self):
+        values = {"main": self.doc["sections"][0]}
+        e.CONFIG.write_text(json.dumps(dict(mode="auto", recovery=True, revision="source")))
+        with patch.object(
+            b, "command", return_value=SimpleNamespace(stdout=json.dumps({"values": values}))
+        ):
+            backup = b.export()
+            self.assertTrue(backup["endpoint"]["recovery"])
+            _, staged = b.validate(backup)
+            e.CONFIG.write_text(json.dumps(staged))
+            self.assertTrue(e.settings()["staged_recovery"])
+            self.assertFalse(e.settings()["recovery"])
+            self.assertEqual(e.settings()["revision"], "")
+            self.assertEqual(b.export()["endpoint"], backup["endpoint"])
+        for key in ("recovery", "staged_recovery"):
+            self.doc["endpoint"][key] = True
+            with self.assertRaises(ValueError):
+                b.validate(self.doc)
+            del self.doc["endpoint"][key]
+
     def test_v3_stages_preferences_and_disables_all_policies(self):
         rows, cfg = b.validate(self.doc)
         self.assertTrue(cfg["staged"])
@@ -80,8 +131,9 @@ class ConfigBackup(unittest.TestCase):
         main = self.doc["sections"][0]
         main.update(apply_nonce="old", update_nonce="manual", update_hours="48")
         reply = SimpleNamespace(stdout=json.dumps({"values": {"main": main}}))
-        with patch.object(b, "command", return_value=reply), patch.object(
-            e, "settings", return_value=self.doc["endpoint"]
+        with (
+            patch.object(b, "command", return_value=reply),
+            patch.object(e, "settings", return_value=self.doc["endpoint"]),
         ):
             exported = b.export()["sections"][0]
         self.assertNotIn("apply_nonce", exported)
@@ -145,9 +197,70 @@ class ConfigBackup(unittest.TestCase):
         self.assertNotIn("enabled '1'", text)
 
     def fake_uci(self, args, **kw):
+        if "import" in args:
+            self.staged = kw["data"]
         if "commit" in args:
-            (Path(args[2]) / "routepilot").write_text("validated imported config\n")
+            (Path(args[2]) / "routepilot").write_text(self.staged)
         return SimpleNamespace(returncode=0, stdout="")
+
+    def test_smart_import_requires_explicit_confirmation_even_after_schedule_save(self):
+        self.doc["endpoint"] = dict(mode="auto", hours=24, recovery=True)
+        b.INPUT.write_text(json.dumps(self.doc))
+        with patch.object(b, "command", side_effect=self.fake_uci):
+            result = self.import_input()
+        self.assertFalse(result["enabled"])
+        self.assertTrue(result["endpoint_staged"])
+
+        def request(path, value):
+            path.write_text(json.dumps({"request_id": "b" * 32, "payload": value}))
+            return "b" * 32 + ":" + hashlib.sha256(path.read_bytes()).hexdigest()
+
+        def assert_legacy_readable():
+            raw = json.loads(e.CONFIG.read_text())
+            self.assertEqual(set(raw), {"mode", "address", "hours", "recovery", "staged", "revision"})
+            self.assertFalse(raw["staged"] and raw["recovery"])
+
+        assert_legacy_readable()
+        self.assertTrue(e.intent_path().exists())
+        e.save_schedule(request(e.RUN / "endpoint-schedule-input", dict(hours=12, base_hours=24)))
+        assert_legacy_readable()
+        self.assertEqual(e.settings()["hours"], 12)
+        self.assertTrue(e.settings()["staged_recovery"])
+        self.assertFalse(e.settings()["recovery"])
+        with patch.object(e, "INPUT", self.p / "confirmation"):
+            e.save(request(e.INPUT, dict(mode="auto", recovery=True, base=e.preference_tag(e.settings()))))
+        assert_legacy_readable()
+        self.assertFalse(e.intent_path().exists())
+        self.assertTrue(e.settings()["recovery"])
+        self.assertFalse(e.settings()["staged"])
+        self.assertFalse(e.settings()["staged_recovery"])
+
+    def test_v6_inline_draft_migrates_without_activating_or_reusing_stale_intent(self):
+        draft = dict(mode="auto", staged=True, staged_recovery=True, recovery=False, hours=24)
+        e.CONFIG.write_text(json.dumps(draft))
+        self.assertTrue(e.settings()["staged_recovery"])
+        e.store_preferences(e.settings())
+        self.assertNotIn("staged_recovery", json.loads(e.CONFIG.read_text()))
+        self.assertTrue(e.settings()["staged_recovery"])
+        self.assertFalse(e.settings()["recovery"])
+        e.CONFIG.write_text(json.dumps(dict(mode="auto", staged=True, hours=12)))
+        self.assertFalse(e.settings()["staged_recovery"])
+        e.CONFIG.write_text(json.dumps(dict(draft, staged_recovery=False)))
+        self.assertFalse(e.settings()["staged_recovery"])
+
+    def test_draft_write_failure_preserves_previous_intent(self):
+        e.store_preferences(dict(mode="auto", staged=True, staged_recovery=True, hours=12))
+        before = e.settings()
+        real = e.durable
+
+        def fail_config(path, data):
+            if path == e.CONFIG:
+                raise OSError("disk")
+            return real(path, data)
+
+        with patch.object(e, "durable", side_effect=fail_config), self.assertRaises(OSError):
+            e.store_preferences(dict(mode="auto", hours=24))
+        self.assertEqual(e.settings(), before)
 
     def test_import_commits_only_after_parser_accepts(self):
         b.INPUT.write_text(json.dumps(self.doc))
@@ -155,7 +268,7 @@ class ConfigBackup(unittest.TestCase):
             r = self.import_input()
         self.assertTrue(r["endpoint_staged"])
         self.assertTrue(e.settings()["staged"])
-        self.assertEqual(b.UCI.read_text(), "validated imported config\n")
+        self.assertEqual(b.UCI.read_text(), b.render(b.validate(self.doc)[0]))
         self.assertTrue(b.INPUT.exists())
 
     def test_parser_failure_leaves_both_settings_untouched(self):
@@ -170,13 +283,14 @@ class ConfigBackup(unittest.TestCase):
         self.assertEqual(e.CONFIG.read_text(), "{}")
 
     def test_second_write_failure_restores_both_settings(self):
-        e.CONFIG.write_text("{}")
+        e.store_preferences(dict(mode="auto", staged=True, staged_recovery=True, hours=12))
+        previous = e.CONFIG.read_bytes()
         b.INPUT.write_text(json.dumps(self.doc))
         real = b.atomic
         failed = [False]
 
         def atomic(path, text, *args):
-            if path == b.UCI and text.startswith("validated") and not failed[0]:
+            if path == b.UCI and text.startswith("config main") and not failed[0]:
                 failed[0] = True
                 raise OSError("disk")
             return real(path, text, *args)
@@ -188,7 +302,9 @@ class ConfigBackup(unittest.TestCase):
         ):
             self.import_input()
         self.assertEqual(b.UCI.read_text(), "old config\n")
-        self.assertEqual(e.CONFIG.read_text(), "{}")
+        self.assertEqual(e.CONFIG.read_bytes(), previous)
+        self.assertTrue(e.settings()["staged_recovery"])
+        self.assertFalse(e.settings()["recovery"])
 
     def test_unfinished_transaction_prevents_import(self):
         e.TRANSACTION.write_text("{}")
@@ -200,7 +316,12 @@ class ConfigBackup(unittest.TestCase):
 
     def test_ipv6_only_lan_protection_prevents_import(self):
         self.boot_config.return_value = {
-            "main": {"enabled": "1", "scope": "lan", "ipv6_mode": "proxy", "lan_interfaces": ["br-lan"]},
+            "main": {
+                "enabled": "1",
+                "scope": "lan",
+                "ipv6_mode": "proxy",
+                "lan_interfaces": ["br-lan"],
+            },
             "policies": [],
         }
         b.INPUT.write_text(json.dumps(self.doc))
@@ -296,7 +417,7 @@ class ConfigBackup(unittest.TestCase):
             b, "command", return_value=SimpleNamespace(stdout=json.dumps({"values": values}))
         ):
             d = b.export()
-        self.assertEqual(set(d["endpoint"]), {"mode", "address", "hours"})
+        self.assertEqual(set(d["endpoint"]), {"mode", "address", "hours", "recovery"})
         self.assertNotIn("revision", d["endpoint"])
         self.assertEqual(d["format"], "routepilot-masque-v3")
 

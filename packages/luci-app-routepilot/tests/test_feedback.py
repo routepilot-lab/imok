@@ -71,6 +71,8 @@ class FeedbackTests(unittest.TestCase):
     def test_power_switch_changes_only_own_config_and_disables_login_preparation(self):
         for action, enabled in [("enable", "1"), ("disable", "0")]:
             with (
+                tempfile.TemporaryDirectory() as run,
+                patch("endpoint_control.RUN", Path(run)),
                 patch.object(control, "command") as call,
                 patch.object(control, "boot_config", return_value={"main": {}, "policies": []}),
                 patch.object(
@@ -151,6 +153,7 @@ class FeedbackTests(unittest.TestCase):
                         cache.read_bytes(), before, "the worker owns progress publication"
                     )
 
+    @patch("line_coordinator.missing_uplink", new=lambda: False)
     def test_background_connectivity_refreshes_and_respects_current_status(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -185,6 +188,7 @@ class FeedbackTests(unittest.TestCase):
                     (root / "status.json").write_text(json.dumps(dict(status, time=now) | updates))
                     check.tick()
 
+                tick(990, recovering=True)
                 tick(1000, egress_guard="blocking")
                 tick(1010, tunnel_status="unknown")
                 tick(1020, state="disabled")
@@ -194,15 +198,21 @@ class FeedbackTests(unittest.TestCase):
                 tick(1041)
                 start.assert_called_once_with(automatic=True, run=root)
                 (root / "connectivity.json").write_text(json.dumps(result))
+                # The display cache remains valid for 240 s, but an all-failed
+                # report now requires another diagnostic after 3 seconds.
+                self.assertTrue(diagnostics.recent_result(result, status, 1239))
+                self.assertFalse(diagnostics.recent_result(result, status, 1240))
+                self.assertFalse(diagnostics.needs_check(result, status, 1002))
+                self.assertTrue(diagnostics.needs_check(result, status, 1003))
                 tick(1050)
                 tick(1239)
-                self.assertEqual(start.call_count, 1)
+                self.assertEqual(start.call_count, 3)
                 tick(1249)
-                self.assertEqual(start.call_count, 2)
+                self.assertEqual(start.call_count, 4)
                 result["finished_at"] = 1249
                 (root / "connectivity.json").write_text(json.dumps(result))
                 tick(1259, runtime_id="replacement")
-                self.assertEqual(start.call_count, 3)
+                self.assertEqual(start.call_count, 5)
 
     def test_background_worker_deduplicates_and_marks_changed_route_stale(self):
         with tempfile.TemporaryDirectory() as folder:

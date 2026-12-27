@@ -14,6 +14,13 @@ import config_backup as b
 import supervisor as m
 
 
+def put_entry(path, id, payload):
+    current = e.settings()
+    if "hours" in payload:
+        payload = dict(payload, base_hours=current["hours"])
+    return put(path, id, dict(payload, base=e.preference_tag(current)))
+
+
 def put(path, id, payload):
     text = json.dumps({"request_id": id, "payload": payload})
     path.write_text(text)
@@ -29,8 +36,8 @@ class RequestBinding(unittest.TestCase):
 
     def test_overwritten_entry_is_rejected_without_consuming_other_request(self):
         _t = self.fixture(endpoint_tests.Endpoints)
-        a = put(e.INPUT, "a" * 32, {"mode": "manual", "address": "162.159.197.2:443"})
-        c = put(e.INPUT, "b" * 32, {"mode": "manual", "address": "162.159.197.2:500"})
+        a = put_entry(e.INPUT, "a" * 32, {"mode": "manual", "address": "162.159.197.2:443"})
+        c = put_entry(e.INPUT, "b" * 32, {"mode": "manual", "address": "162.159.197.2:500"})
         with self.assertRaises(ValueError):
             e.save(a)
         self.assertFalse(e.CONFIG.exists())
@@ -39,23 +46,28 @@ class RequestBinding(unittest.TestCase):
 
     def test_later_write_survives_earlier_entry_completion(self):
         _t = self.fixture(endpoint_tests.Endpoints)
-        a = put(e.INPUT, "a" * 32, {"mode": "preserve", "hours": 12})
+        a = put_entry(e.INPUT, "a" * 32, {"mode": "preserve", "hours": 12})
         tokens = []
-        validate = e.validate
+        store = e.store_preferences
 
         def interleave(data):
-            tokens.append(put(e.INPUT, "b" * 32, {"mode": "preserve", "hours": 6}))
-            return validate(data)
+            tokens.append(put_entry(e.INPUT, "b" * 32, {"mode": "preserve", "hours": 6}))
+            return store(data)
 
-        with patch.object(e, "validate", side_effect=interleave):
+        with patch.object(e, "store_preferences", side_effect=interleave):
             first = e.save(a)
         self.assertEqual(first["settings"]["hours"], 12)
-        self.assertEqual(e.save(tokens[0])["settings"]["hours"], 6)
+        # The later input survives, but it no longer owns an up-to-date baseline.
+        self.assertEqual(json.loads(e.INPUT.read_text())["request_id"], "b" * 32)
+        with self.assertRaisesRegex(ValueError, "入口设置已变化"):
+            e.save(tokens[0])
+        fresh = put_entry(e.INPUT, "c" * 32, {"mode": "preserve", "hours": 6})
+        self.assertEqual(e.save(fresh)["settings"]["hours"], 6)
 
     def test_same_id_with_tampered_content_is_rejected(self):
         _t = self.fixture(endpoint_tests.Endpoints)
-        a = put(e.INPUT, "a" * 32, {"mode": "preserve", "hours": 12})
-        put(e.INPUT, "a" * 32, {"mode": "preserve", "hours": 6})
+        a = put_entry(e.INPUT, "a" * 32, {"mode": "preserve", "hours": 12})
+        put_entry(e.INPUT, "a" * 32, {"mode": "preserve", "hours": 6})
         with self.assertRaises(ValueError):
             e.save(a)
         self.assertFalse(e.CONFIG.exists())
@@ -153,7 +165,7 @@ class SupervisorPause(unittest.TestCase):
             patch.object(m.signal, "signal"),
             patch.object(m.time, "sleep", side_effect=sleep),
         ):
-            m.run()
+            m.run(wait=m.time.sleep)
         self.assertEqual(count[0], 5)
         svc.plane.start.assert_not_called()
         self.assertEqual(svc.stop.call_count, 3)

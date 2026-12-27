@@ -143,7 +143,13 @@ def save_organization(request_id=None):
     from worker_backend import guard
     from request_input import claim_request
 
-    with guard(), claim_request(ORGANIZATION_INPUT, request_id, 1024) as data:
+    from config_gate import writer
+
+    with (
+        guard(),
+        claim_request(ORGANIZATION_INPUT, request_id, 1024) as data,
+        writer(run=ORGANIZATION_INPUT.parent),
+    ):
         if not isinstance(data, dict) or set(data) != {"organization"}:
             raise ControlError("组织输入无效")
         from auth_control import organization as normalize_organization

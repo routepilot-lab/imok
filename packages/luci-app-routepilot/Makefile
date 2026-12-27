@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-routepilot
-PKG_VERSION:=4.0.0
+PKG_VERSION:=6.3.1
 PKG_RELEASE:=1
 PKG_LICENSE:=MIT GPL-2.0
 PKG_MAINTAINER:=imok contributors

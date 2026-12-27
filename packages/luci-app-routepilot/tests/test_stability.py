@@ -132,6 +132,8 @@ class StabilityTest(unittest.TestCase):
     def test_enable_rejects_ninth_enabled_policy_before_any_write(self):
         cfg = dict(main={"scope": "devices"}, policies=[dict(enabled="1") for _ in range(9)])
         with (
+            tempfile.TemporaryDirectory() as run,
+            patch("endpoint_control.RUN", Path(run)),
             patch.object(control, "boot_config", return_value=cfg),
             patch.object(control, "read_config", return_value=cfg),
             patch.object(control, "command") as command,
@@ -336,7 +338,7 @@ class StabilityTest(unittest.TestCase):
             clock.return_value = 20
             s.tunnel_ready()
             s.plane.restore_bootstrap_resolv.assert_called_once()
-            cli_mock.assert_called_once_with("connect", check=False)
+            cli_mock.assert_called_once_with("connect", check=False, timeout=5)
             status.return_value = service.TunnelStatus.CONNECTING
             clock.return_value = 30
             s.tunnel_ready()
@@ -368,6 +370,78 @@ class StabilityTest(unittest.TestCase):
                     mplane.Plane().connect(vnet)
                 self.assertEqual(sum(c.args == ("connect",) for c in calls.call_args_list), count)
                 self.assertEqual(pending.exception.state.value, initial.lower())
+
+    def test_supervised_startup_shares_retry_budget_with_recovery(self):
+        import warp_control
+        vnet = "11111111-1111-4111-8111-111111111111"
+        svc = service.Service()
+        calls = []
+        now = [0]
+
+        def cli(*args, **kwargs):
+            if args[0] == "vnet":
+                return SimpleNamespace(stdout="Currently selected: " + vnet)
+            if args[0] == "connect":
+                calls.append(now[0])
+                return SimpleNamespace(returncode=1)
+            return SimpleNamespace(stdout="Status update: Disconnected", returncode=0)
+
+        with (
+            patch.object(mplane, "cli", side_effect=cli),
+            patch.object(service, "cli", side_effect=cli),
+            patch.object(svc.plane, "restore_bootstrap_resolv"),
+            patch.object(warp_control, "ensure_protocol",
+                         return_value={"protocol": "MASQUE", "managed": False}),
+            patch.object(time, "monotonic", side_effect=lambda: now[0]),
+        ):
+            with self.assertRaises(service.TunnelPending):
+                svc.plane.connect(vnet, retry=svc.reconnect)
+            self.assertEqual(svc.reconnect.failure, "connect_failed")
+            for second in (1, 6, 11, 12):
+                now[0] = second
+                with self.assertRaises(service.TunnelPending):
+                    svc.tunnel_ready()
+        self.assertEqual(calls, [0, 12])
+
+    def test_unknown_and_connecting_do_not_bypass_retry_interval(self):
+        svc = service.Service()
+        with (
+            patch.object(svc.plane, "restore_bootstrap_resolv"),
+            patch.object(service, "read_status") as read,
+            patch.object(service, "cli", side_effect=OSError("private")) as cli,
+            patch.object(time, "monotonic") as clock,
+        ):
+            for second, state in [(0, "DISCONNECTED"), (1, "UNKNOWN"), (2, "DISCONNECTED"),
+                                  (15, "CONNECTING"), (18, "DISCONNECTED")]:
+                clock.return_value = second
+                read.return_value = service.TunnelStatus[state]
+                if state == "UNKNOWN":
+                    svc.tunnel_ready()
+                else:
+                    with self.assertRaises(service.TunnelPending):
+                        svc.tunnel_ready()
+                self.assertEqual(cli.call_count, 1 if second < 18 else 2)
+            clock.return_value = 19
+            read.return_value = service.TunnelStatus.CONNECTED
+            with patch.object(svc.plane, "sync_tunnel_resolv"):
+                svc.tunnel_ready()
+            self.assertEqual(svc.reconnect.attempts, 0)
+
+    def test_history_counts_real_attempts_not_poll_ticks(self):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(supervisor, "RUN", Path(folder)),
+            patch.object(supervisor, "_last_event", None),
+        ):
+            for attempts, seconds in ((1, 12), (1, 9), (2, 12)):
+                retry = dict(reason="connect_timeout", attempts=attempts,
+                             action="connect", seconds=seconds, debug="private")
+                supervisor.output("error", "private", recovering=True, retry=retry)
+            history = (Path(folder) / "connection-events.json").read_text()
+            events = json.loads(history)["events"]
+            self.assertEqual([row["retry"]["attempts"] for row in events], [1, 2])
+            self.assertNotIn("seconds", history)
+            self.assertNotIn("private", history)
 
     def test_event_history_is_bounded_and_does_not_copy_error_text(self):
         with (

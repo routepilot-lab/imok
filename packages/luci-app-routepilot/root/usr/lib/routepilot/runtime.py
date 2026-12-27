@@ -34,7 +34,7 @@ def median_number(values):
     return (ordered[middle - 1] + ordered[middle]) / 2
 
 
-def atomic(path, text, mode=0o600):
+def atomic(path, text, mode=0o600, before_replace=None):
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, name = tempfile.mkstemp(prefix="." + path.name, dir=path.parent)
     try:
@@ -43,6 +43,8 @@ def atomic(path, text, mode=0o600):
             out.write(text)
             out.flush()
             os.fsync(out.fileno())
+        if before_replace is not None:
+            before_replace()
         os.replace(name, path)
     finally:
         if os.path.exists(name):

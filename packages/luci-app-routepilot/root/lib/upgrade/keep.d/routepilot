@@ -1,5 +1,7 @@
 /etc/config/routepilot
 /etc/routepilot/endpoint-settings.json
+/etc/routepilot/coordinator.json
+/etc/routepilot/endpoint-staged-smart.json
 /etc/routepilot/endpoint-recovery-block.json
 /etc/routepilot/endpoint-applied.json
 /etc/routepilot/endpoint-transaction.json

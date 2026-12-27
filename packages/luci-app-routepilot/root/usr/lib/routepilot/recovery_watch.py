@@ -5,9 +5,12 @@ a pending or unreadable tunnel state. These helpers bound that wait, so a stuck
 client is rebuilt instead of leaving devices on the fallback path indefinitely.
 """
 
+import math
+import subprocess
 import time
 
-STALL_SECONDS = 180
+STALL_SECONDS = 60
+CONNECT_INTERVAL = 12
 STALL_MAX_SECONDS = 900
 REBUILD_HOUR = 4
 REBUILD_MIN_CHILD_AGE = 6 * 3600
@@ -20,6 +23,51 @@ def monotonic():
 class ScheduledRebuild(RuntimeError):
     def __init__(self):
         super().__init__("WARP 每日定时重建，按保存的线路重新建立")
+
+
+class ConnectRetry:
+    """Limit connect requests independently of the supervisor's rebuild deadline."""
+
+    def __init__(self):
+        self.attempts = 0
+        self.next_at = 0
+        self.failure = None
+        self.state = None
+        self.control_path = None
+        self.incident = None
+
+    def sent(self, failure=None):
+        self.attempts += 1
+        self.next_at = monotonic() + CONNECT_INTERVAL
+        if self.incident:
+            self.next_at = max(self.next_at, self.incident.due)
+        self.failure = failure
+
+    def disconnected(self, cli):
+        if monotonic() < self.next_at:
+            return False
+        if self.incident:
+            from line_coordinator import missing_uplink
+            if missing_uplink() or not self.incident.attempt():
+                self.next_at = max(self.next_at, self.incident.due)
+                return False
+        try:
+            result = cli("connect", check=False, timeout=5)
+        except subprocess.TimeoutExpired:
+            self.sent("connect_timeout")
+        except (OSError, RuntimeError):
+            self.sent("connect_failed")
+        else:
+            self.sent("connect_failed" if result.returncode else None)
+        return self.failure is None
+
+    def report(self, seconds, reason, action="rebuild"):
+        if reason == "disconnected" and self.attempts:
+            remaining = max(0, math.ceil(self.next_at - monotonic()))
+            if remaining < seconds:
+                action, seconds = "connect", remaining
+            reason = self.failure or reason
+        return dict(reason=reason, attempts=self.attempts, action=action, seconds=seconds)
 
 
 class RecoveryWatch:
@@ -41,6 +89,11 @@ class RecoveryWatch:
 
     def due(self):
         return self.since is not None and monotonic() - self.since >= self.limit
+
+    def remaining(self):
+        if self.since is None:
+            return self.limit
+        return max(0, math.ceil(self.since + self.limit - monotonic()))
 
     def escalated(self):
         self.since = None

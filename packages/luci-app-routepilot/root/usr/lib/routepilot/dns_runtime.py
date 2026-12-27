@@ -73,6 +73,38 @@ def _load_domain_set(entries=None, file_path=None):
     return entries if isinstance(entries, frozenset) else frozenset(entries)
 
 
+class Outcomes:
+    """Per policy, per path, no retained names. Never count fan-out or cache hits."""
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.buckets = {}
+
+    def record(self, path, name, failed):
+        with self.lock:
+            now = int(time.monotonic())
+            buckets = self.buckets.setdefault(path, {})
+            bucket = buckets.setdefault(now, [0, 0, set()])
+            bucket[0] += 1
+            bucket[1] += int(failed)
+            if len(bucket[2]) < 10:
+                bucket[2].add(hash(name))
+            if len(buckets) > 30:
+                self.buckets[path] = {k:v for k,v in buckets.items() if now - k < 30}
+
+    def snapshot(self):
+        with self.lock:
+            now = int(time.monotonic())
+            report = {}
+            for path, buckets in self.buckets.items():
+                recent = [v for k,v in buckets.items() if 0 <= now - k < 30]
+                n = sum(item[0] for item in recent)
+                failed = sum(item[1] for item in recent)
+                names = set().union(*(item[2] for item in recent))
+                bad = n >= 10 and len(names) >= 2 and failed * 5 >= n * 4
+                report[path] = dict(total=n, failed=failed, degraded=bad)
+            return report
+
+
 class DNSRuntime:
     def __init__(self, spec, control=CONTROL, state=STATE):
         from native import block_aaaa_for, ipv6_proxy_for, write_sets
@@ -160,6 +192,7 @@ class DNSRuntime:
                 if "mode_domains" in raw
                 else shared_modes.get(policy.get("mode"), frozenset())
             )
+            policy["_outcomes"] = Outcomes()
             policy["_cache_lock"], policy["_stats_lock"] = threading.Lock(), threading.Lock()
             policy["_cache_epoch"], policy["_stats"] = 0, {}
             policy["_classification_at_send"] = self.classifier is not None
@@ -208,6 +241,7 @@ class DNSRuntime:
                     port=policy["port"],
                     cache_enabled="_cache" in policy,
                     cache_entries=entries,
+                    outcomes=policy["_outcomes"].snapshot(),
                     **stats,
                 )
             )
@@ -315,6 +349,11 @@ class DNSRuntime:
                         result = self.clear()
                     elif action == "status":
                         result = dict(ok=True, **self.snapshot())
+                    elif self.classifier and action == "heartbeat":
+                        # Stay below the control frame limit even with eight policies.
+                        self.publish(force=True)
+                        result = dict(ok=True, **self.identity, table_epoch=self.classifier.epoch,
+                                      classification_paused=self.classifier.paused)
                     elif self.classifier and action == "pause-classification":
                         self.classifier.pause(request["table_epoch"])
                         self.publish(force=True)
@@ -351,6 +390,39 @@ class DNSRuntime:
                 self.control_path.unlink()
         except OSError:
             pass
+
+
+def refresh_heartbeat(run, runtime_id, epoch, spec):
+    """Recheck a real loopback lookup before asking this child to republish."""
+    from dns_diagnostics import probe, TARGETS
+
+    try:
+        policies = spec.get("policies")
+        state = json.loads((run / "dns-state.json").read_text())
+        if (not isinstance(state, dict) or state.get("runtime_id") != runtime_id
+                or state.get("table_epoch") != epoch or not state.get("control_available")
+                or state.get("classification_paused") or not policies):
+            return False
+        policy = dict(policies[0])
+        for name, default in (("dns_foreign", "1.1.1.1"), ("dns_domestic", "223.5.5.5")):
+            policy.setdefault(name, spec.get(name, default))
+        if not 12100 <= policy["port"] <= 12107:
+            return False
+        if probe(policy, 0, TARGETS[0], "udp", timeout=1)["state"] != "ok":
+            return False
+        identity = {k: state[k] for k in ("runtime_id", "generation", "process_instance")}
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.settimeout(1)
+            conn.connect(str(run / "dns-control.sock"))
+            if not root_peer(conn):
+                return False
+            conn.sendall((json.dumps(dict(identity, action="heartbeat")) + "\n").encode())
+            reply = read_message(conn)
+        return (reply.get("ok") and reply.get("table_epoch") == epoch
+                and not reply.get("classification_paused")
+                and all(reply.get(k) == v for k, v in identity.items()))
+    except (OSError, KeyError, ValueError, TypeError, IndexError, AttributeError):
+        return False
 
 
 def classification_control(run, runtime_id, epoch, *, resume=None):

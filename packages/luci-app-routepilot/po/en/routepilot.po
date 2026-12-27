@@ -13,11 +13,11 @@ msgstr ""
 msgid " · HTTPS 建连中位数 "
 msgstr " · Median HTTPS connection time "
 
-msgid " · ↓ 下载 "
-msgstr ""
-
 msgid " · 仅显示本机读到的版本；是否有更新请核对官方发布记录。"
 msgstr " · Installed version. Check the release history for updates."
+
+msgid " · 候选已变化，请重新选择"
+msgstr " · Candidate changed, select again"
 
 msgid " · 全程平均 "
 msgstr " · Overall average "
@@ -106,23 +106,20 @@ msgstr ""
 msgid " 个可选网络"
 msgstr " available networks"
 
-msgid " 个账户网络（未验证连通性）"
+msgid " 个账户网络。刷新只更新列表，不切换线路。"
 msgstr ""
 
-msgid " 个账户网络；未切换出口，也未验证连通性。"
+msgid " 个账户网络（未验证连通性）"
 msgstr ""
 
 msgid " 个；仅含此令牌授权范围。"
 msgstr ""
 
-msgid " 仅切换选项不会生效；点击“应用并检测”会短暂重连，核对隧道连接和原预期出口，不代表测速或手机端验收。"
-msgstr ""
-
 msgid " 公钥指纹（本地生成）"
 msgstr " public key fingerprint (generated locally)"
 
-msgid " 前往 WARP 安装与更新"
-msgstr ""
+msgid " 前往安装与更新"
+msgstr "Go to Installation and Updates"
 
 msgid " 小时"
 msgstr ""
@@ -172,6 +169,9 @@ msgstr ""
 msgid " 次。"
 msgstr ""
 
+msgid " 的云端注册已撤销。"
+msgstr " has been revoked in the cloud."
+
 msgid " 秒"
 msgstr ""
 
@@ -190,14 +190,20 @@ msgstr ""
 msgid "! 已选择备用，实际运行状态待确认"
 msgstr ""
 
-msgid "! 当前连接访问受限"
-msgstr ""
-
 msgid "! 结果未确认，查看本项提示"
 msgstr ""
 
 msgid "! 连接故障，请查看详情"
 msgstr "! Connection failed. See details."
+
+msgid "%s 秒后仍未恢复将撤回接管"
+msgstr "Release traffic in %s s if still offline"
+
+msgid "%s 秒后重建客户端"
+msgstr "Rebuild client in %s s"
+
+msgid "%s 秒后重试"
+msgstr "Retry in %s s"
 
 msgid "0 个当前连接"
 msgstr "0 active connections"
@@ -211,10 +217,46 @@ msgstr "1 active connection"
 msgid "1 个最近检测通过"
 msgstr "1 recently passed"
 
+msgid "1　授权与注册"
+msgstr ""
+
+msgid "1　节点与授权"
+msgstr ""
+
+msgid "2　PROXYIP 主备顺序"
+msgstr ""
+
+msgid "2　独立出口"
+msgstr ""
+
+msgid "30 天"
+msgstr ""
+
 msgid "32 位账户 ID"
 msgstr ""
 
+msgid "36 项功能索引"
+msgstr ""
+
+msgid "3　优选入口"
+msgstr ""
+
+msgid "3　导入设备"
+msgstr ""
+
+msgid "4　独立检测"
+msgstr ""
+
+msgid "5.0 已选择"
+msgstr "5.0 selected"
+
+msgid "5.0 调度已生效"
+msgstr "5.0 coordinator active"
+
 msgid "64 KiB 下载完整"
+msgstr ""
+
+msgid "7 天"
 msgstr ""
 
 msgid "AAAA 是否过滤由 IPv6 处理方式决定。已核验出口可代理全部公网 IPv6，IPv4 分流保持原设置；允许 IPv6 直连会绕过代理规则。"
@@ -228,6 +270,12 @@ msgstr ""
 
 msgid "Cloudflare 临时授权凭据"
 msgstr "Temporary Cloudflare authorization"
+
+msgid "Cloudflare 团队"
+msgstr ""
+
+msgid "Cloudflare 官方 IPv4 地址"
+msgstr "Cloudflare IPv4 reference"
 
 msgid "Cloudflare 客户端连接直连"
 msgstr ""
@@ -244,13 +292,16 @@ msgstr ""
 msgid "Cloudflare 账户 ID"
 msgstr ""
 
-msgid "Cloudflare 配置中心"
-msgstr "Cloudflare Settings"
-
 msgid "DNS"
 msgstr ""
 
 msgid "DNS 与 HTTPS 证书"
+msgstr ""
+
+msgid "DNS 与 IPv6"
+msgstr ""
+
+msgid "DNS 传输与缓存"
 msgstr ""
 
 msgid "DNS 待确认"
@@ -259,7 +310,13 @@ msgstr ""
 msgid "DNS 服务器与传输有未保存草稿，仅在本标签页保留 30 分钟。"
 msgstr "DNS server and transport edits are saved as a draft in this tab for 30 minutes."
 
+msgid "DNS 检测"
+msgstr ""
+
 msgid "DNS 状态已过期或连接已改变"
+msgstr ""
+
+msgid "DNS 解析"
 msgstr ""
 
 msgid "DNS 解析检测"
@@ -310,11 +367,14 @@ msgstr "IPv6 protection not confirmed"
 msgid "IPv6 出口核验记录无效，请先恢复有效配置。"
 msgstr "The IPv6 exit record is invalid. Restore a valid configuration first."
 
+msgid "IPv6 地址登记与检查"
+msgstr ""
+
 msgid "IPv6 处理方式"
 msgstr "IPv6 Handling"
 
-msgid "IPv6 处理方式（所选网络 / 设备默认）"
-msgstr "IPv6 handling (selected networks / device default)"
+msgid "IPv6 核验"
+msgstr ""
 
 msgid "IPv6 检查失败，请确认插件已完整升级后重试。"
 msgstr "IPv6 checks failed. Complete the plugin upgrade and try again."
@@ -325,10 +385,25 @@ msgstr "IPv6 checks failed. Try again."
 msgid "IPv6 检查结果格式无效，请重试。"
 msgstr "The IPv6 check result is invalid. Try again."
 
+msgid "IPv6 独立策略"
+msgstr "Independent IPv6 policy"
+
+msgid "IPv6 登记与检查"
+msgstr ""
+
+msgid "IPv6 策略"
+msgstr "IPv6 policy"
+
+msgid "IPv6 默认策略"
+msgstr ""
+
 msgid "MAC 地址"
 msgstr "MAC Address"
 
 msgid "PROXYIP"
+msgstr ""
+
+msgid "PROXYIP 主备候选池"
 msgstr ""
 
 msgid "PROXYIP 主用与备用"
@@ -352,11 +427,20 @@ msgstr ""
 msgid "QUIC 握手"
 msgstr ""
 
+msgid "TCP 初筛，尚未验证隧道"
+msgstr "TCP reachability only. Tunnel unverified"
+
 msgid "TCP/TLS 握手，当前 curl 不支持 HTTP/3"
 msgstr ""
 
+msgid "TLS 初筛，尚未验证隧道"
+msgstr "TLS screening only, tunnel unverified"
+
 msgid "UDP 接收观测与内部名称"
 msgstr "UDP reception and internal identifiers"
+
+msgid "UDP 队列、丢包与内部名称"
+msgstr ""
 
 msgid "WARP 主线路"
 msgstr "WARP Primary"
@@ -367,11 +451,20 @@ msgstr ""
 msgid "WARP 出口检测未完成："
 msgstr ""
 
+msgid "WARP 出网规则检查失败"
+msgstr "WARP outbound rule check failed"
+
 msgid "WARP 匿名内存 %s MiB，整机可用 %s MiB"
 msgstr "WARP anonymous memory: %s MiB, system available: %s MiB"
 
-msgid "WARP 安装与更新"
-msgstr "WARP Installation and Updates"
+msgid "WARP 启动 DNS"
+msgstr ""
+
+msgid "WARP 启动失败"
+msgstr "WARP startup failed"
+
+msgid "WARP 启动解析"
+msgstr ""
 
 msgid "WARP 客户端 UDP 接收观测"
 msgstr ""
@@ -383,6 +476,9 @@ msgid "WARP 有新版本可供检查与手动升级。"
 msgstr ""
 
 msgid "WARP 版本检查失败，最新版本暂未确认。"
+msgstr ""
+
+msgid "WARP 运行组件"
 msgstr ""
 
 msgid "WARP 进程已退出"
@@ -403,7 +499,13 @@ msgstr "Workers backup does not support IPv6 proxying. Managed public IPv6 stays
 msgid "Workers 备用与 Cloudflare API 授权"
 msgstr ""
 
+msgid "Workers 备用线路"
+msgstr ""
+
 msgid "Workers 节点与部署记录"
+msgstr ""
+
+msgid "Workers 部署与授权"
 msgstr ""
 
 msgid "Workers 阶段选择"
@@ -414,6 +516,9 @@ msgstr ""
 
 msgid "imOK 分流助手"
 msgstr "imOK Traffic Routing"
+
+msgid "imOK 功能"
+msgstr ""
 
 msgid "imOK 已关闭，断网保护已撤回"
 msgstr ""
@@ -427,11 +532,17 @@ msgstr "imOK is on. Waiting for the current settings to apply and the WARP tunne
 msgid "nft 分流与保护"
 msgstr "nftables routing and protection"
 
-msgid "… 当前连接检测中"
+msgid "v2 / v3 设置或个人规则 · 256 KiB · 配置最多 64 节"
+msgstr "v2 / v3 settings or personal rules · 256 KiB · Up to 64 sections"
+
+msgid "‹　返回客户端列表"
 msgstr ""
 
-msgid "↑ 上传 "
-msgstr ""
+msgid "↑ 上传"
+msgstr "↑ Upload"
+
+msgid "↓ 下载"
+msgstr "↓ Download"
 
 msgid "○ API 尚未读取"
 msgstr ""
@@ -496,6 +607,9 @@ msgstr ""
 msgid "◷ 正在启动隧道"
 msgstr ""
 
+msgid "◷ 正在恢复连接"
+msgstr "◷ Reconnecting"
+
 msgid "◷ 登录准备中"
 msgstr "◷ Preparing sign-in"
 
@@ -538,9 +652,6 @@ msgstr ""
 msgid "✓ 当前节点有有效的独立检测结果"
 msgstr ""
 
-msgid "✓ 当前连接检测通过"
-msgstr ""
-
 msgid "✓ 推荐可用，待应用"
 msgstr ""
 
@@ -569,9 +680,6 @@ msgid "✓ 隧道已连接"
 msgstr "✓ Tunnel connected"
 
 msgid "✓ 顺序已应用"
-msgstr ""
-
-msgid "✕ 当前连接检测失败"
 msgstr ""
 
 msgid "✕ 操作失败，查看本项结果"
@@ -607,14 +715,26 @@ msgstr ""
 msgid "上一页"
 msgstr ""
 
+msgid "上下行与累计用量"
+msgstr ""
+
 msgid "上传"
 msgstr ""
+
+msgid "上传速率"
+msgstr "Upload rate"
 
 msgid "上次受控恢复："
 msgstr ""
 
+msgid "上次更新失败，保留原列表"
+msgstr "Last check failed. Previous list retained"
+
 msgid "上次的出口目录已过期。请点击「检查账户」重新读取。"
 msgstr ""
+
+msgid "上次维护需要核对"
+msgstr "Review previous maintenance"
 
 msgid "上次读取时间已失效，请刷新确认；"
 msgstr ""
@@ -637,6 +757,9 @@ msgstr ""
 msgid "下一页"
 msgstr ""
 
+msgid "下次启动生效"
+msgstr ""
+
 msgid "下次计划："
 msgstr ""
 
@@ -652,14 +775,44 @@ msgstr ""
 msgid "下载 v3 配置备份。"
 msgstr ""
 
+msgid "下载与升级"
+msgstr ""
+
 msgid "下载未通过"
 msgstr ""
 
 msgid "下载样本已用完"
 msgstr ""
 
+msgid "下载版本"
+msgstr ""
+
+msgid "下载速度"
+msgstr ""
+
+msgid "下载速率"
+msgstr "Download rate"
+
 msgid "不可用"
 msgstr "Unavailable"
+
+msgid "不同设备可单独分流，共用家庭主线出口。"
+msgstr ""
+
+msgid "不支持该端口探测"
+msgstr "This port cannot be tested"
+
+msgid "不稳定"
+msgstr ""
+
+msgid "不适用"
+msgstr "Not applicable"
+
+msgid "不适用于 MASQUE"
+msgstr "Ineligible for MASQUE"
+
+msgid "与本机不同的主配置字段"
+msgstr "Main settings differing from this device"
 
 msgid "东京"
 msgstr "Tokyo"
@@ -685,8 +838,20 @@ msgstr ""
 msgid "个人新增规则"
 msgstr ""
 
+msgid "个人清单独立保存，订阅更新不会清空。"
+msgstr ""
+
 msgid "个人覆盖版本："
 msgstr ""
+
+msgid "个人规则导入方式"
+msgstr "Personal rule import method"
+
+msgid "个人规则已导入，请在规则管理中核对。"
+msgstr "Personal rules imported. Review them under Rules."
+
+msgid "个人规则条数"
+msgstr "Personal rules"
 
 msgid "中国 IP"
 msgstr ""
@@ -703,17 +868,35 @@ msgstr ""
 msgid "中国域名规则"
 msgstr ""
 
-msgid "为每台设备分别选择分流模式：国内 IP 直连、全部代理、代理名单、直连名单或保持原样。不接管未启用的设备；局域网模式不覆盖设备表。"
+msgid "为什么这样分流"
+msgstr "Why was this route selected?"
+
+msgid "为每台设备单独设置分流规则。"
 msgstr ""
 
 msgid "主用"
 msgstr ""
 
-msgid "主线路代理出口"
+msgid "主线入口"
 msgstr ""
+
+msgid "主线出口"
+msgstr ""
+
+msgid "主线状态"
+msgstr ""
+
+msgid "主线路"
+msgstr "Main Connection"
 
 msgid "主线路入口"
 msgstr "Primary Entry Point"
+
+msgid "主线路出口"
+msgstr ""
+
+msgid "主线路协议"
+msgstr ""
 
 msgid "主线路就绪后，经 WARP 隧道测试。"
 msgstr "Tests use the WARP tunnel when the primary connection is ready."
@@ -724,20 +907,38 @@ msgstr ""
 msgid "主线路账户与连接协议"
 msgstr ""
 
+msgid "主线路运行中"
+msgstr ""
+
 msgid "主线路连接协议"
 msgstr ""
 
 msgid "主线路连接失败，请查看运行反馈。"
 msgstr "The primary tunnel failed to connect. See the runtime message below."
 
+msgid "事件记录"
+msgstr ""
+
+msgid "事件记录  ›"
+msgstr ""
+
 msgid "云端出口选择"
 msgstr "Cloud Exit Selection"
+
+msgid "云端尚未确认撤销，请核对客户端状态。"
+msgstr "Revocation has not been confirmed. Check the client status."
 
 msgid "云端已确认选择："
 msgstr "Cloud selection confirmed: "
 
 msgid "云端注册 ID："
 msgstr "Cloud registration ID: "
+
+msgid "云端注册已撤销，可以删除本地记录。"
+msgstr "Cloud registration revoked. You can now delete the local record."
+
+msgid "云端状态待核对，暂时无法删除。"
+msgstr "Deletion is unavailable until the cloud state is confirmed."
 
 msgid "云端部署就绪后可保存为备用。"
 msgstr ""
@@ -775,6 +976,18 @@ msgstr "Applies in per-device mode. Proxy mode sends all public IPv6 through the
 msgid "仅推荐 Google 和 GitHub 都通过的入口，按两站延迟排序。下载和限流结果单独显示。结果有效 5 分钟，应用后请重新检测备用线路。"
 msgstr ""
 
+msgid "仅提示新版本，升级需要手动确认。"
+msgstr ""
+
+msgid "仅故障备用"
+msgstr "Failover only"
+
+msgid "仅故障时尝试，尚未验证的 UDP 入口"
+msgstr "Unverified UDP endpoints for outages only"
+
+msgid "仅有未测量的备用端口"
+msgstr "Only unmeasured standby ports available"
+
 msgid "仅本次试用"
 msgstr "Try once"
 
@@ -782,6 +995,9 @@ msgid "仅检测路由器 WARP 出口"
 msgstr ""
 
 msgid "仅注册路由器；提示打开本机 Cloudflare 应用时取消。登录链接是临时凭据，请勿分享。"
+msgstr ""
+
+msgid "仅用于主线路，保存并应用后生效。"
 msgstr ""
 
 msgid "仅直连名单内域名"
@@ -802,7 +1018,7 @@ msgstr ""
 msgid "从原有节点读取（不修改原配置）"
 msgstr ""
 
-msgid "从账户目录选择出口，再保存设置。目录列出的网络需另行检测连通性。"
+msgid "从客户端读取候选"
 msgstr ""
 
 msgid "从路由器检测代理和直连网站。"
@@ -826,6 +1042,9 @@ msgstr "Proxy DNS · WARP Tunnel"
 msgid "代理 DNS 候选结果"
 msgstr "Proxy DNS Results"
 
+msgid "代理 IPv6"
+msgstr ""
+
 msgid "代理 IPv6（公网全部走所选出口）"
 msgstr "Proxy IPv6 (all public IPv6 through selected exit)"
 
@@ -833,9 +1052,6 @@ msgid "代理上传 "
 msgstr ""
 
 msgid "代理上游："
-msgstr ""
-
-msgid "代理出口"
 msgstr ""
 
 msgid "代理出口 · 已观测"
@@ -864,6 +1080,12 @@ msgstr ""
 
 msgid "以 routepilot- 开头；不会覆盖其他项目。"
 msgstr ""
+
+msgid "以下操作不切换入口，也不提交设置。"
+msgstr ""
+
+msgid "以下设备将失去断网保护，故障时可能直连。确认继续？"
+msgstr "The following devices will lose their kill switch and may connect directly during an outage. Continue?"
 
 msgid "优选 Cloudflare 入口"
 msgstr ""
@@ -919,8 +1141,8 @@ msgstr ""
 msgid "保存与独立检测"
 msgstr ""
 
-msgid "保存代理出口后，到总览点「结束登录准备」，再点「开启 imOK」。隧道连接后即可测速。"
-msgstr "Save the proxy exit, then go to Overview and select End sign-in preparation followed by Turn on imOK. You can test speeds once the tunnel connects."
+msgid "保存代理出口后，到概览点「结束登录准备」，再点「开启 imOK」。隧道连接后即可测速。"
+msgstr "After saving the exit, go to Overview, end sign-in preparation and enable imOK. You can test speed once the tunnel connects."
 
 msgid "保存令牌并读取账户 / 域名"
 msgstr ""
@@ -952,6 +1174,9 @@ msgstr ""
 msgid "保存导出参数"
 msgstr "Save Export Settings"
 
+msgid "保存并应用"
+msgstr ""
+
 msgid "保存并应用后切换协议，主线路会短暂重连。"
 msgstr "Saving and applying a protocol change briefly reconnects the primary tunnel."
 
@@ -967,14 +1192,23 @@ msgstr ""
 msgid "保存操作已完成，但节点列表读取失败；请刷新页面确认。"
 msgstr ""
 
+msgid "保存模式"
+msgstr ""
+
 msgid "保存版本与运行状态"
 msgstr ""
 
 msgid "保存组织名称"
 msgstr ""
 
+msgid "保护与恢复事件"
+msgstr ""
+
 msgid "保护已关闭"
 msgstr ""
+
+msgid "保护服务已就绪"
+msgstr "Protection service ready"
 
 msgid "保护未确认"
 msgstr ""
@@ -982,8 +1216,23 @@ msgstr ""
 msgid "保护未确认，请查看连接状态"
 msgstr "Protection unconfirmed. Check connection status."
 
+msgid "保护检查"
+msgstr ""
+
+msgid "保护状态"
+msgstr "Protection status"
+
+msgid "保护记录"
+msgstr ""
+
+msgid "保护记录  ›"
+msgstr ""
+
 msgid "保持原样，不接管"
 msgstr "Leave Device Unmanaged"
+
+msgid "保持客户端当前入口，不清除或固定地址。确认后不启用智能切换。"
+msgstr "Keep the current client endpoint without clearing or pinning an address. Smart switching will remain off."
 
 msgid "保持现有入口。"
 msgstr ""
@@ -1000,10 +1249,31 @@ msgstr ""
 msgid "保留已配置备用，只调整入口"
 msgstr ""
 
+msgid "保留当前"
+msgstr ""
+
 msgid "保留当前入口，前往独立检测"
 msgstr ""
 
 msgid "保留本次启动最近 40 条状态变化，路由器重启后重新记录。"
+msgstr ""
+
+msgid "修改 DNS"
+msgstr ""
+
+msgid "修改参数"
+msgstr ""
+
+msgid "修改策略"
+msgstr ""
+
+msgid "修改设置"
+msgstr ""
+
+msgid "候选同步"
+msgstr ""
+
+msgid "候选同步间隔"
 msgstr ""
 
 msgid "候选尚未应用，等待确认"
@@ -1012,7 +1282,7 @@ msgstr ""
 msgid "候选已列出；尚未在当前备用节点应用此顺序。"
 msgstr ""
 
-msgid "候选来自客户端本地配置。测量不会切换入口，应用入口可能短暂重连。"
+msgid "候选池"
 msgstr ""
 
 msgid "候选版本："
@@ -1054,8 +1324,8 @@ msgstr "Save a backup node under Import, Test & Enable first."
 msgid "先取得当前节点的有效优选结果。"
 msgstr ""
 
-msgid "先在 iStore 安装 imOK 和系统依赖。到「WARP 安装与更新」检查本机环境，首次使用选择「自动下载并安装 WARP」。页面显示「WARP 已安装」后，回到这里登录。"
-msgstr ""
+msgid "先在 iStore 安装 imOK 和系统依赖。到「系统维护 → 安装与更新」检查本机环境，首次使用选择「自动下载并安装 WARP」。页面显示「WARP 已安装」后，回到这里登录。"
+msgstr "Install imOK and dependencies in iStore. Under System Maintenance → Installation and Updates, check the environment and select automatic WARP installation. Return here to sign in after installation."
 
 msgid "先完成授权和注册，再选择出口并导入手机。"
 msgstr "Authorize and register first, then select an exit and import the profile on your phone."
@@ -1066,6 +1336,9 @@ msgstr "Test the original port first, then try UDP 4500 or 500. If faster, save 
 msgid "先独立检测备用，检测通过后可手动启用。"
 msgstr "Test the backup first. Activate it manually after the test passes."
 
+msgid "先独立检测，确认后再手动启用。切换线路可能短暂断网。"
+msgstr ""
+
 msgid "先读取已授权账户，或手工填写账户 ID"
 msgstr ""
 
@@ -1073,6 +1346,12 @@ msgid "先预览文件，确认后替换本机设置。"
 msgstr "Preview the file and confirm to replace local settings."
 
 msgid "兜底"
+msgstr ""
+
+msgid "入口、端口、DNS 与高级连接参数"
+msgstr ""
+
+msgid "入口事务"
 msgstr ""
 
 msgid "入口事务正在处理或结果未确认；请读取状态，必要时人工核对。"
@@ -1084,10 +1363,37 @@ msgstr ""
 msgid "入口优选结果"
 msgstr ""
 
+msgid "入口候选"
+msgstr ""
+
 msgid "入口偏好仅暂存。个人规则排除、登录身份和备用凭据需单独核对。"
 msgstr "Entry preferences are staged. Review personal rule exclusions, login identity and backup credentials separately."
 
+msgid "入口同步与地址来源"
+msgstr ""
+
+msgid "入口地址"
+msgstr ""
+
+msgid "入口已被外部修改，暂停自动切换"
+msgstr "Endpoint changed externally. Failover paused"
+
 msgid "入口应用失败；"
+msgstr ""
+
+msgid "入口待核验"
+msgstr "Endpoint awaiting verification"
+
+msgid "入口握手"
+msgstr ""
+
+msgid "入口操作已取消，请核对开关和线路状态。"
+msgstr "Endpoint operation cancelled. Check the switch and connection status."
+
+msgid "入口方式"
+msgstr ""
+
+msgid "入口测量与优选"
 msgstr ""
 
 msgid "入口测量未完成，请重试。"
@@ -1114,6 +1420,9 @@ msgstr "Choose an entry point and refresh candidates on a schedule"
 msgid "入口选择与候选同步"
 msgstr ""
 
+msgid "全程平均"
+msgstr ""
+
 msgid "全程平均 "
 msgstr "Overall average "
 
@@ -1121,6 +1430,18 @@ msgid "全部代理"
 msgstr "Proxy All"
 
 msgid "全部出口测速"
+msgstr ""
+
+msgid "全部流量"
+msgstr ""
+
+msgid "全部记录"
+msgstr ""
+
+msgid "全部设备"
+msgstr ""
+
+msgid "全部设置"
 msgstr ""
 
 msgid "公共转发 PROXYIP"
@@ -1138,10 +1459,19 @@ msgstr ""
 msgid "共 "
 msgstr "Total: "
 
+msgid "共享出口"
+msgstr "Shared Exit"
+
+msgid "共用传输"
+msgstr ""
+
 msgid "关闭"
 msgstr "Close"
 
 msgid "关闭 imOK"
+msgstr ""
+
+msgid "关闭会撤回接管和设备断网保护，受管设备可能恢复宽带直连。"
 msgstr ""
 
 msgid "关闭失败"
@@ -1174,14 +1504,29 @@ msgstr ""
 msgid "内存保护"
 msgstr "Memory protection"
 
+msgid "内存恢复"
+msgstr "Memory recovery"
+
+msgid "内存恢复条件"
+msgstr ""
+
 msgid "内存紧张时恢复 WARP"
 msgstr "Recover WARP under sustained memory pressure"
+
+msgid "内容正在读取，请稍后重试。"
+msgstr ""
 
 msgid "内容范围 "
 msgstr ""
 
+msgid "内置参考"
+msgstr "Built-in reference"
+
 msgid "内部名称对照"
 msgstr ""
+
+msgid "冷却中"
+msgstr "Cooling down"
 
 msgid "准备或状态读取未完成："
 msgstr ""
@@ -1192,22 +1537,28 @@ msgstr "Prepare sign-in"
 msgid "准备路由器登录环境"
 msgstr ""
 
+msgid "出口 IP 待确认"
+msgstr ""
+
 msgid "出口、转发和 DNS 已确认"
 msgstr ""
 
 msgid "出口与分流"
 msgstr "Exits and Routing"
 
-msgid "出口与按设备接管已保存。请先到「设备」启用至少一台需要代理的设备。"
-msgstr ""
+msgid "出口与按设备接管已保存。请先到「设备与分流 → 设备策略」启用至少一台需要代理的设备。"
+msgstr "Exit and per-device routing saved. Enable at least one proxied device under Devices and Routing → Device Policies."
 
-msgid "出口与接管范围已保存。到总览点「开启 imOK」，等待隧道连接。"
-msgstr "The exit and routing scope are saved. Select Turn on imOK in Overview and wait for the tunnel to connect."
+msgid "出口与接管范围已保存。到概览点「开启 imOK」，等待隧道连接。"
+msgstr "Exit and scope saved. Enable imOK on Overview and wait for the tunnel."
 
-msgid "出口与接管范围已保存。到总览点「结束登录准备」，然后点「开启 imOK」。"
-msgstr "The exit and routing scope are saved. In Overview, select End sign-in preparation, then Turn on imOK."
+msgid "出口与接管范围已保存。到概览点「结束登录准备」，然后点「开启 imOK」。"
+msgstr "Exit and scope saved. On Overview, end sign-in preparation and enable imOK."
 
 msgid "出口与接管范围已保存。可以先仅检测路由器 WARP 出口。准备好接管设备后，结束登录准备，再开启 imOK。"
+msgstr ""
+
+msgid "出口对比"
 msgstr ""
 
 msgid "出口或地址输入已变化，本次读取未填入，请重试。"
@@ -1222,8 +1573,17 @@ msgstr ""
 msgid "出口观测"
 msgstr ""
 
+msgid "出口验证"
+msgstr ""
+
 msgid "出口："
 msgstr ""
+
+msgid "分别显示直连和代理网站结果"
+msgstr ""
+
+msgid "分流依据"
+msgstr "Routing decision"
 
 msgid "分流开关已关闭"
 msgstr "Routing is disabled"
@@ -1234,13 +1594,25 @@ msgstr ""
 msgid "分流模式"
 msgstr "Routing Mode"
 
+msgid "分流规则"
+msgstr ""
+
 msgid "分流详情"
 msgstr "Routing Details"
+
+msgid "分流说明"
+msgstr ""
+
+msgid "分流路径"
+msgstr ""
 
 msgid "分类等待超时："
 msgstr "Classification timeouts: "
 
 msgid "分组"
+msgstr ""
+
+msgid "分组检查"
 msgstr ""
 
 msgid "切回主线路"
@@ -1258,7 +1630,22 @@ msgstr "Switch back to the primary route to replace the backup node."
 msgid "切回主线路后可更改备用节点。"
 msgstr "Switch back to the primary route to edit the backup node."
 
+msgid "切换到局域网后，以下设备的断网保护将暂停，故障时可能直连。确认继续？"
+msgstr "Switching to LAN scope will suspend protection for the following devices. They may connect directly during outages. Continue?"
+
 msgid "切换失败："
+msgstr ""
+
+msgid "切换已取消，原入口设置已恢复。连接状态请查看主线路。"
+msgstr "Switch cancelled. Previous endpoint settings restored. Check the main connection status."
+
+msgid "切换已取消，曾断开连接。请核对主线路状态。"
+msgstr "Switch cancelled after disconnecting. Check the main connection status."
+
+msgid "切换明暗外观"
+msgstr ""
+
+msgid "切换测速会临时暂停受管代理流量，受保护设备保持断网。"
 msgstr ""
 
 msgid "切换请求已提交，正在等待实际运行状态确认…"
@@ -1282,20 +1669,23 @@ msgstr ""
 msgid "删除个人新增"
 msgstr ""
 
+msgid "删除本地记录"
+msgstr "Delete local record"
+
+msgid "判断"
+msgstr "Decision"
+
 msgid "到 Cloudflare 控制台进入 Zero Trust → Settings（设置），查看 Team name / Team domain（团队名称 / 团队域名）。也可查看已登录的 Cloudflare One 客户端账户页面。"
 msgstr ""
 
 msgid "到“设备”页面，"
 msgstr ""
 
-msgid "到「WARP 安装与更新」检查路由器环境、安装状态和版本。显示「WARP 已安装」后，再登录 Cloudflare。"
-msgstr ""
+msgid "到「家庭线路 → 主线路 → 账户管理」准备登录环境，用团队允许的邮箱注册。完成后会读取账户出口。"
+msgstr "Prepare sign-in under Home Connection → Main Connection → Account Management. Register with your team email to load exits."
 
-msgid "到「出口与分流」选择代理出口和接管范围，然后点「保存并应用」。"
-msgstr "Open Exit and Routing, choose an exit and routing scope, then select Save and Apply."
-
-msgid "到「账户与协议」准备登录环境，用团队允许的邮箱注册。完成后会读取账户出口。"
-msgstr ""
+msgid "到「系统维护 → 安装与更新」检查路由器环境、安装状态和版本。显示「WARP 已安装」后，再登录 Cloudflare。"
+msgstr "Check the environment, installation and version under System Maintenance → Installation and Updates. Sign in to Cloudflare after WARP is installed."
 
 msgid "刷新出口目录"
 msgstr ""
@@ -1309,20 +1699,20 @@ msgstr ""
 msgid "刷新规则状态"
 msgstr ""
 
-msgid "刷新账户与根域名（只读）"
+msgid "刷新记录"
 msgstr ""
 
-msgid "刷新账户出口（只读）"
+msgid "刷新账户与根域名（只读）"
 msgstr ""
 
 msgid "前往 DNS 检测"
 msgstr "Go to DNS Checks"
 
-msgid "前往 WARP 安装与更新"
-msgstr ""
+msgid "前往主线路"
+msgstr "Go to Main Connection"
 
-msgid "前往出口与分流"
-msgstr "Go to Exit and Routing"
+msgid "前往共享出口"
+msgstr "Go to Shared Exit"
 
 msgid "前往创建部署，检查或保存为备用节点"
 msgstr ""
@@ -1330,11 +1720,17 @@ msgstr ""
 msgid "前往启用"
 msgstr "Enable Routing"
 
+msgid "前往安装与更新"
+msgstr "Go to Installation and Updates"
+
 msgid "前往导入、检测与启用"
 msgstr "Go to Import, Test & Enable"
 
 msgid "前往总览"
 msgstr "Go to Overview"
+
+msgid "前往核对已保存的入口"
+msgstr ""
 
 msgid "前往检测与测速"
 msgstr "Go to Connectivity and Speed"
@@ -1342,8 +1738,11 @@ msgstr "Go to Connectivity and Speed"
 msgid "前往设备"
 msgstr "Go to Devices"
 
-msgid "前往账户与协议"
-msgstr "Go to Account and Protocol"
+msgid "功能索引"
+msgstr ""
+
+msgid "加密 DNS（仅供参考）"
+msgstr "DNS over HTTPS (reference only)"
 
 msgid "勾选设备所在的主网络、访客网络或 VLAN，可同时选择。Wi-Fi 与网线共用网桥时只勾选该网桥。每个接口需要一个独立 IPv4 私网网段；不会创建网络，也不会开放主网络与访客网络之间的互访。标记未启用的网络需先在路由器网络设置中开启，再启用本插件。"
 msgstr ""
@@ -1354,8 +1753,17 @@ msgstr ""
 msgid "包含账户组织名称、协议、出口、接管范围、设备策略、DNS、规则来源与更新间隔、自定义分流和主线路入口偏好。"
 msgstr ""
 
+msgid "匹配设备"
+msgstr ""
+
+msgid "升级前创建运行组件恢复副本。"
+msgstr ""
+
 msgid "升级前的流量无法补算。"
 msgstr "Traffic from before the upgrade is unavailable."
+
+msgid "协议"
+msgstr "Protocol"
 
 msgid "协议对比测速"
 msgstr ""
@@ -1369,11 +1777,17 @@ msgstr ""
 msgid "单位为小时：24 为每天，168 为每周；修改后保存并应用。"
 msgstr ""
 
+msgid "单出口检测与测速"
+msgstr ""
+
 msgid "危险操作：清除本机授权"
 msgstr ""
 
 msgid "历史 DNS 结果已过期或检测环境已改变，请重新检测"
 msgstr ""
+
+msgid "历史手动测量"
+msgstr "Past manual measurement"
 
 msgid "历史检测已过期或节点改变，请重新检测"
 msgstr ""
@@ -1393,8 +1807,14 @@ msgstr ""
 msgid "原主线路：路由器 → Cloudflare WARP → 账户所选出口 → 网站"
 msgstr ""
 
+msgid "原入口已重新连接，原出口验证通过。"
+msgstr "Reconnected to the previous endpoint and verified the original exit."
+
 msgid "原客户端恢复超时，重建专用线路"
 msgstr "Recovery timed out; rebuilding the dedicated tunnel"
+
+msgid "原计划"
+msgstr "Original plan"
 
 msgid "原预期出口验证通过。"
 msgstr ""
@@ -1441,14 +1861,32 @@ msgstr ""
 msgid "只填团队名称（字母、数字或连字符），不填 .cloudflareaccess.com、网址或邮箱"
 msgstr ""
 
+msgid "只接管指定设备，可逐台设置。"
+msgstr ""
+
 msgid "只显示当前阶段"
 msgstr ""
 
 msgid "只显示本模块创建的身份"
 msgstr "Shows identities created here"
 
+msgid "只有通过核验的出口才能转发受管 IPv6 流量。"
+msgstr ""
+
 msgid "只读刷新账户 / 根域名"
 msgstr ""
+
+msgid "只读对照"
+msgstr "Observe only"
+
+msgid "只读对照仅记录建议，由兼容逻辑执行。启用后由 5.0 协调恢复窗口，不会自动开启智能优选或更换出口。"
+msgstr "Observation records proposals while compatibility mode remains in control. Enabling 5.0 coordinates the recovery window without enabling smart selection or changing the exit."
+
+msgid "只读对照已生效"
+msgstr "Observation mode active"
+
+msgid "只读推演，不发起网站请求。共享 IP、加密 DNS 和地址变化可能影响实际结果。"
+msgstr "Read-only prediction without site requests. Shared IPs, encrypted DNS and address changes may affect actual results."
 
 msgid "只读核验部署与证书"
 msgstr ""
@@ -1468,10 +1906,16 @@ msgstr ""
 msgid "可先检测已保存的 WARP 出口，局域网设备不会参与。"
 msgstr ""
 
+msgid "可导入"
+msgstr ""
+
 msgid "可沿用已可访问的账户，无需重填"
 msgstr ""
 
 msgid "可用根域名"
+msgstr ""
+
+msgid "可用版本"
 msgstr ""
 
 msgid "可直接导入。"
@@ -1486,8 +1930,14 @@ msgstr ""
 msgid "台北"
 msgstr "Taipei"
 
+msgid "各出口的连接耗时和下载记录"
+msgstr ""
+
 msgid "合并内容是否已生效，以运行状态为准。"
 msgstr ""
+
+msgid "合并冲突"
+msgstr "Merge conflicts"
 
 msgid "合并规则版本："
 msgstr ""
@@ -1495,23 +1945,47 @@ msgstr ""
 msgid "合并规则（订阅 + 个人覆盖）"
 msgstr ""
 
+msgid "合并，冲突时停止"
+msgstr "Merge and stop on conflicts"
+
 msgid "合计"
 msgstr ""
 
 msgid "同一独立身份，保留两种接入方式。"
 msgstr "Two access methods share one identity."
 
+msgid "同一网络内使用统一的分流规则。"
+msgstr ""
+
+msgid "同步候选"
+msgstr ""
+
 msgid "同步凭据与出口"
 msgstr "Sync Credentials and Exits"
 
+msgid "同步计划"
+msgstr ""
+
 msgid "名称"
+msgstr ""
+
+msgid "名称不匹配，请完整输入上方客户端名称，包括空格。"
+msgstr "Name does not match. Enter the full client name shown above, including spaces."
+
+msgid "后 5 秒平均"
 msgstr ""
 
 msgid "后 5 秒平均 "
 msgstr "Final 5-second average "
 
+msgid "后台"
+msgstr "Backend"
+
 msgid "后台已应用本次配置"
 msgstr "The service applied this configuration"
+
+msgid "后台未报告版本"
+msgstr "Backend version unavailable"
 
 msgid "后台检测时间："
 msgstr "Last automatic check: "
@@ -1519,14 +1993,26 @@ msgstr "Last automatic check: "
 msgid "后台正在处理"
 msgstr ""
 
+msgid "启动与恢复"
+msgstr ""
+
 msgid "启动独立登录环境"
+msgstr ""
+
+msgid "启动解析"
 msgstr ""
 
 msgid "启动解析方式"
 msgstr ""
 
+msgid "启动解析设置"
+msgstr ""
+
 msgid "启用"
 msgstr "Enable"
+
+msgid "启用 5.0 调度"
+msgstr "Enable 5.0 scheduling"
 
 msgid "启用此候选参与主备"
 msgstr ""
@@ -1540,11 +2026,20 @@ msgstr ""
 msgid "启用，按此顺序参与主备"
 msgstr ""
 
+msgid "命中顺序"
+msgstr "Match order"
+
 msgid "命中："
+msgstr ""
+
+msgid "四类自定义清单"
 msgstr ""
 
 msgid "团队"
 msgstr "Team"
+
+msgid "团队与登录"
+msgstr ""
 
 msgid "团队要求设备姿态或硬件密钥时，第三方注册可能失败。"
 msgstr "Third-party registration may fail if the team requires device posture checks or a hardware key."
@@ -1553,6 +2048,9 @@ msgid "固定 IPv4"
 msgstr "Fixed IPv4"
 
 msgid "固定候选入口（尚未逐项测速）"
+msgstr ""
+
+msgid "固定入口"
 msgstr ""
 
 msgid "固定地址，内容可更新。启用后，保存参数会同步订阅；手机需更新订阅后获取。"
@@ -1585,14 +2083,17 @@ msgstr ""
 msgid "国内直连流量使用本地宽带 IP；只有代理流量使用所选出口。关闭后撤回本插件的接管规则；其他软件按其自身配置运行。"
 msgstr ""
 
+msgid "国内解析"
+msgstr "Domestic DNS"
+
 msgid "圣何塞"
 msgstr "San Jose"
 
+msgid "在「家庭线路 → 共享出口」保存代理出口，再到「设备与分流 → 接管范围」保存范围。"
+msgstr "Save your exit under Home Connection → Shared Exit, then save the scope under Devices and Routing → Routing Scope."
+
 msgid "在「导入、检测与启用」检查备用线路能否联网。"
 msgstr "Test the backup connection under Import, Test & Enable."
-
-msgid "在「账户与协议」登录并读取出口后，选择主线路与设备接管范围。"
-msgstr ""
 
 msgid "在候选池保存 PROXYIP 顺序后，新部署会按该顺序使用已启用的候选。"
 msgstr "New deployments use enabled PROXYIP candidates in the saved order."
@@ -1606,8 +2107,14 @@ msgstr ""
 msgid "在线设备"
 msgstr "Online Device"
 
+msgid "在线设备与流量"
+msgstr ""
+
 msgid "地址"
 msgstr ""
+
+msgid "地址有未保存的修改"
+msgstr "Unsaved URL changes"
 
 msgid "地址输入框尚未就绪，请刷新页面后重试。"
 msgstr ""
@@ -1617,6 +2124,9 @@ msgstr "Domain routing relies on standard DNS. Sites sharing CDN addresses can a
 
 msgid "域名或公网 IPv4/CIDR"
 msgstr ""
+
+msgid "域名或目标 IP"
+msgstr "Domain or destination IP"
 
 msgid "域名读取失败，请重试；不能据此认定账户没有域名。"
 msgstr ""
@@ -1639,6 +2149,9 @@ msgstr "Enter the device's IPv4 address on this LAN. Reserve the address for its
 msgid "处理中"
 msgstr ""
 
+msgid "处理方式"
+msgstr ""
+
 msgid "备份文件超过 256 KiB"
 msgstr "Backup exceeds 256 KiB"
 
@@ -1651,19 +2164,40 @@ msgstr "Backup and Migration"
 msgid "备用 "
 msgstr ""
 
+msgid "备用不支持代理 UDP"
+msgstr "The backup cannot proxy UDP"
+
 msgid "备用仅代理 TCP，所选代理 UDP 会阻断。"
 msgstr ""
+
+msgid "备用入口优选"
+msgstr ""
+
+msgid "备用入口已排序"
+msgstr "Standby endpoints ranked"
 
 msgid "备用入口方式"
 msgstr ""
 
+msgid "备用入口未通过验证，原入口设置已恢复，等待主线路重连。"
+msgstr "Standby verification failed. Previous endpoint settings restored. Waiting for the main connection."
+
+msgid "备用出口"
+msgstr ""
+
 msgid "备用加密 DNS"
+msgstr ""
+
+msgid "备用启用中"
 msgstr ""
 
 msgid "备用启用后可切回主线路。"
 msgstr "You can switch back to the primary route after enabling the backup."
 
 msgid "备用检测时间："
+msgstr ""
+
+msgid "备用线路"
 msgstr ""
 
 msgid "备用节点"
@@ -1714,6 +2248,9 @@ msgstr "To sign in again, turn off imOK in Overview first."
 msgid "始终代理"
 msgstr ""
 
+msgid "始终代理 IPv4 / CIDR"
+msgstr ""
+
 msgid "始终代理 IPv4/CIDR"
 msgstr ""
 
@@ -1721,6 +2258,9 @@ msgid "始终代理域名"
 msgstr ""
 
 msgid "始终直连"
+msgstr ""
+
+msgid "始终直连 IPv4 / CIDR"
 msgstr ""
 
 msgid "始终直连 IPv4/CIDR"
@@ -1738,8 +2278,20 @@ msgstr ""
 msgid "子域名绑定"
 msgstr ""
 
+msgid "安排测量"
+msgstr "Schedule probe"
+
+msgid "安装与升级"
+msgstr ""
+
+msgid "安装与更新"
+msgstr "Installation and Updates"
+
 msgid "安装并检查 WARP"
 msgstr ""
+
+msgid "安装详情"
+msgstr "Installation details"
 
 msgid "完成授权，申请独立身份和 IP。"
 msgstr "Authorize and register for a separate identity and IP."
@@ -1753,16 +2305,34 @@ msgstr "After registration and exit confirmation, use a QR code or .conf profile
 msgid "完成独立检测后，点击「手动启用备用」切换线路。"
 msgstr "After testing, select Enable Backup Manually to switch routes."
 
-msgid "官方客户端本地候选同步间隔"
-msgstr ""
-
 msgid "官方登录授权链接"
 msgstr "Official Authorization Link"
+
+msgid "官方自动"
+msgstr ""
+
+msgid "定期更新已关闭"
+msgstr "Periodic updates disabled"
+
+msgid "实际协议"
+msgstr ""
 
 msgid "实际协议："
 msgstr "Active protocol: "
 
+msgid "实际地区"
+msgstr ""
+
 msgid "实际已完成项目"
+msgstr ""
+
+msgid "实际接管"
+msgstr ""
+
+msgid "实际生效状态"
+msgstr ""
+
+msgid "客户端"
 msgstr ""
 
 msgid "客户端出口"
@@ -1774,8 +2344,17 @@ msgstr "Client List"
 msgid "客户端列表读取失败"
 msgstr "Could Not Load Clients"
 
+msgid "客户端协议"
+msgstr ""
+
+msgid "客户端参数与临时试用"
+msgstr ""
+
 msgid "客户端名称"
 msgstr "Client Name"
+
+msgid "客户端固定入口"
+msgstr "Client override"
 
 msgid "客户端已断开"
 msgstr "Client disconnected"
@@ -1798,6 +2377,9 @@ msgstr "Client status unconfirmed"
 msgid "客户端状态查询失败"
 msgstr "Client status query failed"
 
+msgid "客户端直连例外"
+msgstr "Client bypass exception"
+
 msgid "客户端私密导入二维码"
 msgstr "Private Client Import QR Code"
 
@@ -1816,19 +2398,58 @@ msgstr ""
 msgid "客户端配置的固定入口："
 msgstr ""
 
+msgid "家庭主线共用一个出口，独立客户端可单独选择。"
+msgstr ""
+
+msgid "家庭主线出口"
+msgstr ""
+
+msgid "家庭共享出口"
+msgstr ""
+
+msgid "家庭出口"
+msgstr ""
+
+msgid "家庭线路"
+msgstr "Home Connection"
+
+msgid "家庭设备"
+msgstr ""
+
 msgid "宽带下发"
 msgstr ""
 
 msgid "宽带直连"
 msgstr ""
 
+msgid "宽带路由不可用"
+msgstr "WAN route unavailable"
+
 msgid "对比 MASQUE 与 WireGuard"
+msgstr ""
+
+msgid "对比测速"
+msgstr ""
+
+msgid "对比账户出口"
+msgstr ""
+
+msgid "对比连接协议"
+msgstr ""
+
+msgid "导入"
 msgstr ""
 
 msgid "导入、检测与启用"
 msgstr ""
 
 msgid "导入与恢复"
+msgstr ""
+
+msgid "导入与迁移"
+msgstr ""
+
+msgid "导入与部署记录"
 msgstr ""
 
 msgid "导入后总开关及所有设备策略均关闭。IPv6 策略随配置恢复，开启前请核对保护和出口。"
@@ -1846,10 +2467,25 @@ msgstr "Import or test an existing node →"
 msgid "导入的入口偏好尚未应用，请核对后单独保存。"
 msgstr ""
 
+msgid "导入的智能优选尚未启用，请核对后点击“应用并检测”。"
+msgstr "Imported smart selection is inactive. Review it and choose Apply and test."
+
 msgid "导入结果未确认。"
 msgstr ""
 
+msgid "导入预览"
+msgstr ""
+
+msgid "导出与导入校验"
+msgstr ""
+
+msgid "导出个人规则"
+msgstr "Export personal rules"
+
 msgid "导出配置"
+msgstr ""
+
+msgid "将按已保存设置接管网络。请先确认没有其他代理服务接管相同设备。"
 msgstr ""
 
 msgid "将按已保存设置重建 WARP 实例，主线路会短暂断线。"
@@ -1858,7 +2494,16 @@ msgstr ""
 msgid "将新部署设为备用节点（不启用）"
 msgstr ""
 
+msgid "将检查并提交本页配置，其他页面的未提交内容不会随本次保存。"
+msgstr ""
+
 msgid "将部署保存为备用节点"
+msgstr ""
+
+msgid "小时"
+msgstr ""
+
+msgid "尚无入口候选，请先同步候选。"
 msgstr ""
 
 msgid "尚无更新记录；点击“规则与更新 → 立即更新规则”查看完整反馈。"
@@ -1948,19 +2593,34 @@ msgstr ""
 msgid "尚未读取账户目录；可点击下方刷新按钮。"
 msgstr ""
 
+msgid "尚未选择"
+msgstr ""
+
+msgid "尝试备用入口"
+msgstr "Try standby endpoint"
+
 msgid "尝试次数："
 msgstr ""
 
 msgid "局域网 DNS 候选"
 msgstr ""
 
-msgid "局域网分流模式"
+msgid "局域网接口多选"
+msgstr ""
+
+msgid "局域网接口（可多选）"
+msgstr ""
+
+msgid "局域网模式将暂停以下设备的单独策略"
 msgstr ""
 
 msgid "展开全部设置"
 msgstr ""
 
 msgid "已下载版本来源："
+msgstr ""
+
+msgid "已保存"
 msgstr ""
 
 msgid "已保存 Cloudflare 配置，云端部署状态尚未检查。"
@@ -1972,23 +2632,41 @@ msgstr ""
 msgid "已保存关闭请求"
 msgstr "Disable request saved"
 
+msgid "已保存出口"
+msgstr ""
+
 msgid "已保存到路由器 · "
 msgstr ""
 
 msgid "已保存区域 · "
 msgstr ""
 
+msgid "已保存地址与下载来源一致"
+msgstr "Saved URL matches the download source"
+
+msgid "已保存地址与下载来源不同"
+msgstr "Saved URL differs from the download source"
+
 msgid "已保存开启请求"
 msgstr "Enable request saved"
 
-msgid "已保存的出口不在本次账户目录中。请到「出口与分流」重新选择。"
+msgid "已保存方式"
 msgstr ""
+
+msgid "已保存的出口不在本次账户目录中。请到「家庭线路 → 共享出口」重新选择。"
+msgstr "Saved exit missing from the directory. Choose another under Home Connection → Shared Exit."
 
 msgid "已保存的自动更新间隔："
 msgstr ""
 
+msgid "已保存的设置生效中"
+msgstr ""
+
 msgid "已保存端口"
 msgstr "Saved port"
+
+msgid "已保存策略"
+msgstr ""
 
 msgid "已保存范围为「局域网」。该范围生效期间逐设备策略暂停，切回按设备选择后恢复。"
 msgstr "Saved scope is LAN. Per-device policies pause while LAN scope is active and resume in per-device mode."
@@ -2008,11 +2686,23 @@ msgstr ""
 msgid "已保存；留空保留原令牌"
 msgstr ""
 
+msgid "已修复 WARP 出网规则"
+msgstr "WARP outbound rules repaired"
+
+msgid "已停用"
+msgstr ""
+
 msgid "已关闭"
 msgstr "Disabled"
 
 msgid "已关闭，本插件已退出接管；恢复此前的网络方式。"
 msgstr ""
+
+msgid "已包含"
+msgstr ""
+
+msgid "已取消范围变更"
+msgstr "Scope change cancelled"
 
 msgid "已取消，已恢复保存的设置"
 msgstr ""
@@ -2053,8 +2743,14 @@ msgstr "Applied IPv6 policy"
 msgid "已应用成功："
 msgstr ""
 
+msgid "已开启"
+msgstr ""
+
 msgid "已开启，正在按保存的范围和规则接管网络。"
 msgstr ""
+
+msgid "已恢复原入口设置"
+msgstr "Previous endpoint settings restored"
 
 msgid "已恢复原入口设置。"
 msgstr ""
@@ -2062,11 +2758,20 @@ msgstr ""
 msgid "已恢复放行"
 msgstr ""
 
+msgid "已恢复设置，等待重连"
+msgstr "Settings restored, waiting to reconnect"
+
 msgid "已找回待授权设备。点击「继续邮箱授权」，粘贴成功页的授权链接。"
 msgstr "Pending device found. Select Resume email authorization and paste the link from the success page."
 
+msgid "已排除不支持的配置字段"
+msgstr "Unsupported settings excluded"
+
 msgid "已排除，不参与生效"
 msgstr ""
+
+msgid "已接管"
+msgstr "Managed"
 
 msgid "已提交手动切换，等待实际状态确认…"
 msgstr ""
@@ -2086,11 +2791,20 @@ msgstr ""
 msgid "已有测速正在进行。"
 msgstr "A speed test is already running."
 
+msgid "已有测量任务，等待重试"
+msgstr "A probe is in progress, waiting to retry"
+
 msgid "已有较新的配置提交，请核对新版本的应用结果。"
 msgstr "A newer configuration was submitted. Check its applied state."
 
+msgid "已核实原出口"
+msgstr "Original exit verified"
+
 msgid "已核对保护放行条件"
 msgstr "Protection release conditions verified"
+
+msgid "已注册"
+msgstr ""
 
 msgid "已清理 imOK 独立 DNS 缓存，移除 "
 msgstr ""
@@ -2098,17 +2812,20 @@ msgstr ""
 msgid "已满 6 项，移除一项后可添加。"
 msgstr "All 6 slots are full. Remove one to add another."
 
-msgid "已生效"
-msgstr ""
-
 msgid "已等待 "
-msgstr ""
-
-msgid "已观测速率 ↑ "
 msgstr ""
 
 msgid "已设为备用，可继续配置 PROXYIP。"
 msgstr "Saved as the backup. Continue with PROXYIP setup."
+
+msgid "已设断网保护"
+msgstr ""
+
+msgid "已设置，当前暂停"
+msgstr "Configured but paused"
+
+msgid "已设置，待核实"
+msgstr "Configured, verification pending"
 
 msgid "已识别隧道："
 msgstr ""
@@ -2125,13 +2842,31 @@ msgstr ""
 msgid "已读取并填入一个当前可用的出口 IPv6。点击「保存并应用」后保存；代理开关保持原样。"
 msgstr ""
 
+msgid "已跳过"
+msgstr ""
+
 msgid "已达测速上限"
 msgstr "Download limit reached"
 
 msgid "已选 "
 msgstr ""
 
+msgid "已选择 5.0 调度，等待后台确认"
+msgstr "5.0 selected, awaiting supervisor confirmation"
+
+msgid "已选择只读对照，等待后台确认"
+msgstr "Observation selected, awaiting supervisor confirmation"
+
 msgid "已选择备用，实际运行状态尚未确认。"
+msgstr ""
+
+msgid "已选择接管"
+msgstr ""
+
+msgid "已选接口"
+msgstr ""
+
+msgid "已配置"
 msgstr ""
 
 msgid "已配置，未接管"
@@ -2143,11 +2878,17 @@ msgstr ""
 msgid "已降低每个出口的流量预算。"
 msgstr ""
 
+msgid "已验证备用入口和原出口"
+msgstr "Standby endpoint and original egress verified"
+
 msgid "应用会更新这个独立身份的云端选择，已导出的链接不必换密钥，重连后生效。入口 IP、端口或 DNS 改动后，按接入方式重新导入或更新订阅。"
 msgstr "Applying updates this identity's cloud exit. Reconnect to use it with the existing keys. After changing entry IP, port or DNS, re-import the profile or update the subscription."
 
 msgid "应用前校验未通过；当前连接未改变，请核对能力和原出口基线。"
 msgstr ""
+
+msgid "应用后先保留当前入口。MASQUE 每 30 分钟测量候选，稳定时不切换。持续断线 30 秒后优先尝试其他 IP，连接并核对原出口后才恢复接管。"
+msgstr "Keep the current endpoint while healthy. MASQUE checks candidates every 30 minutes. After a 30-second outage, prefer a different IP and verify the tunnel and original egress before resuming routing."
 
 msgid "应用失败："
 msgstr ""
@@ -2168,6 +2909,18 @@ msgid "应用未通过，正在恢复并验证原入口…"
 msgstr ""
 
 msgid "应用配置"
+msgstr ""
+
+msgid "延迟"
+msgstr ""
+
+msgid "建连"
+msgstr ""
+
+msgid "建连不稳定"
+msgstr ""
+
+msgid "建连中位数"
 msgstr ""
 
 msgid "开关与当前运行状态"
@@ -2200,6 +2953,9 @@ msgstr ""
 msgid "开始自动优选（约 1～4 分钟）"
 msgstr ""
 
+msgid "异常候选审核"
+msgstr ""
+
 msgid "当前 DNS 未运行，尚不能检测"
 msgstr ""
 
@@ -2212,8 +2968,14 @@ msgstr ""
 msgid "当前下载版本来源与校验摘要"
 msgstr ""
 
-msgid "当前为「按设备选择」。到「设备」启用至少一台需要代理的设备，再点「保存并应用」。"
-msgstr "Device selection is active. Open Devices, enable at least one device you want to proxy, then select Save and Apply."
+msgid "当前不支持 IPv6 入口"
+msgstr "IPv6 endpoints are currently unsupported"
+
+msgid "当前为「按设备选择」。到「设备与分流 → 设备策略」启用至少一台需要代理的设备，再点「保存并应用」。"
+msgstr "Per-device routing is selected. Enable a proxied device under Devices and Routing → Device Policies, then save and apply."
+
+msgid "当前主线"
+msgstr ""
 
 msgid "当前仍是默认网络；请先选择并应用指定出口，再导出。"
 msgstr "The default network is selected. Apply a specific exit before exporting."
@@ -2242,7 +3004,13 @@ msgstr ""
 msgid "当前保存目标："
 msgstr ""
 
+msgid "当前入口与历史结果无法核对，请检查主线路。"
+msgstr "The current endpoint cannot be verified against the previous result. Check the main connection."
+
 msgid "当前入口与最近结果"
+msgstr ""
+
+msgid "当前公网 IP"
 msgstr ""
 
 msgid "当前出口"
@@ -2263,6 +3031,9 @@ msgstr "This exit has registered IPv6 addresses. The actual exit must still be v
 msgid "当前出口未确认"
 msgstr "Current exit unconfirmed"
 
+msgid "当前出口核验"
+msgstr ""
+
 msgid "当前出口检测失败"
 msgstr "Current exit failed its check"
 
@@ -2274,6 +3045,12 @@ msgstr ""
 
 msgid "当前出口："
 msgstr "Current exit: "
+
+msgid "当前协议不使用 MASQUE 入口"
+msgstr "The current protocol does not use a MASQUE endpoint"
+
+msgid "当前后台版本"
+msgstr "Running backend version"
 
 msgid "当前固件未提供按设备流量计数。"
 msgstr ""
@@ -2295,6 +3072,9 @@ msgstr ""
 
 msgid "当前已保存订阅版本："
 msgstr ""
+
+msgid "当前应用状态未确认，仅预览已保存规则。"
+msgstr "Active state unconfirmed. Previewing saved rules only."
 
 msgid "当前接收积压："
 msgstr ""
@@ -2326,6 +3106,12 @@ msgstr ""
 msgid "当前节点需要重新检测。"
 msgstr "Test the current node again."
 
+msgid "当前范围"
+msgstr ""
+
+msgid "当前范围适用"
+msgstr "Applicable in current scope"
+
 msgid "当前订阅版本："
 msgstr ""
 
@@ -2350,7 +3136,10 @@ msgstr ""
 msgid "当前配置已确认应用"
 msgstr "Current settings confirmed"
 
-msgid "待应用入口方式（当前配置见上方）"
+msgid "待核对应用结果"
+msgstr ""
+
+msgid "待核验"
 msgstr ""
 
 msgid "待确认"
@@ -2363,6 +3152,9 @@ msgid "待确认订阅新增"
 msgstr ""
 
 msgid "待确认订阅规则"
+msgstr ""
+
+msgid "待配置"
 msgstr ""
 
 msgid "必须使用 HTTPS"
@@ -2380,7 +3172,19 @@ msgstr "Did I copy the right link?"
 msgid "总览"
 msgstr "Overview"
 
+msgid "恢复上一版"
+msgstr ""
+
 msgid "恢复上一版规则"
+msgstr ""
+
+msgid "恢复保存的线路"
+msgstr "Restore saved line"
+
+msgid "恢复副本"
+msgstr ""
+
+msgid "恢复副本与回滚"
 msgstr ""
 
 msgid "恢复未确认，请手动检查。"
@@ -2389,8 +3193,17 @@ msgstr ""
 msgid "恢复结果未知，可能直连；请人工检查，不会继续自动切换。"
 msgstr ""
 
+msgid "恢复请求已提交，状态刷新失败，请重新读取结果"
+msgstr "Recovery request submitted. Refresh failed. Check the result again."
+
 msgid "恢复请求等待超时，结果尚未确认；请读取当前状态。"
 msgstr ""
+
+msgid "恢复调度"
+msgstr "Recovery scheduling"
+
+msgid "恢复进度"
+msgstr "Recovery progress"
 
 msgid "成功标志：提示路由器已注册。若邮箱无权限，在 Cloudflare 的设备注册权限中允许该邮箱；链接失效则重新登录获取，不要反复粘贴旧链接。"
 msgstr ""
@@ -2416,11 +3229,11 @@ msgstr "IPv6 proxy for the selected exit"
 msgid "所选局域网"
 msgstr "Selected LANs"
 
-msgid "所选局域网（无需绑定设备）"
+msgid "所选局域网统一分流，单机策略暂不生效。"
 msgstr ""
 
-msgid "所选网段统一分流。以下设备策略暂不适用，切回按设备后恢复："
-msgstr "Selected networks use a common policy. The following device policies resume when you switch back to per-device routing: "
+msgid "所选网段使用同一套策略。"
+msgstr ""
 
 msgid "所选设备"
 msgstr "Selected Devices"
@@ -2434,11 +3247,17 @@ msgstr ""
 msgid "手动切换已生效。"
 msgstr ""
 
+msgid "手动启用 Workers"
+msgstr ""
+
 msgid "手动启用备用"
 msgstr ""
 
 msgid "手动备用的部署、转发与检测"
 msgstr "Deploy, relay and test the manual backup line"
+
+msgid "手动测量"
+msgstr "Manual measurement"
 
 msgid "手机连接状态"
 msgstr "Phone Connection Status"
@@ -2449,6 +3268,9 @@ msgstr ""
 msgid "打开 Cloudflare 官方授权页"
 msgstr "Open Cloudflare Authorization"
 
+msgid "打开 DNS 检测"
+msgstr ""
+
 msgid "打开下方地址完成邮箱验证。浏览器提示打开电脑上的 Cloudflare 应用时，选择取消。"
 msgstr "Open the address below to verify your email. If the browser asks to open Cloudflare One Client on this computer, select Cancel."
 
@@ -2458,11 +3280,17 @@ msgstr ""
 msgid "打开账户与协议"
 msgstr "Open Account and Protocol"
 
+msgid "执行方式"
+msgstr "Execution mode"
+
 msgid "技术详情"
 msgstr "Technical Details"
 
 msgid "持续内存压力触发 WARP 恢复"
 msgstr "Sustained memory pressure triggered WARP recovery"
+
+msgid "持续异常且满足核验条件时尝试其他入口，保留原出口。"
+msgstr ""
 
 msgid "指定"
 msgstr ""
@@ -2476,6 +3304,21 @@ msgstr ""
 msgid "指定服务器"
 msgstr ""
 
+msgid "按内存和持续时间恢复"
+msgstr ""
+
+msgid "按匿名内存、整机可用内存和持续时间综合判断。"
+msgstr ""
+
+msgid "按局域网"
+msgstr ""
+
+msgid "按已保存规则推演，实际路径需终端验证。"
+msgstr "Predicted from saved rules. Verify the actual route on the device."
+
+msgid "按生效的上游设置检测"
+msgstr ""
+
 msgid "按策略代理"
 msgstr "Proxied by policy"
 
@@ -2485,13 +3328,13 @@ msgstr "Direct by policy"
 msgid "按策略阻断"
 msgstr "Blocked by policy"
 
-msgid "按设备的分流模式"
+msgid "按设备"
 msgstr ""
 
 msgid "按设备选择"
 msgstr ""
 
-msgid "按设备选择时，请到「设备」启用需要代理的设备；局域网模式按所选网络接管。"
+msgid "换入口可能短暂重连。刷新和测量不会切换入口。"
 msgstr ""
 
 msgid "换路由器但继续用同一 Cloudflare 账户：组织名称、现有虚拟网络及 VPS 出口可以沿用，不用重新创建；新路由器必须独立登录。先保持总览里的总开关关闭。"
@@ -2506,8 +3349,20 @@ msgstr "Authorize and Register"
 msgid "授权方式"
 msgstr "Authorization method"
 
+msgid "探测失败"
+msgstr "Probe failed"
+
+msgid "探测结果"
+msgstr ""
+
 msgid "接入方式"
 msgstr "Access Methods"
+
+msgid "接口、设备地址、出口及规则需在本机重新核对。"
+msgstr "Recheck interfaces, device addresses, exits and rules on this router."
+
+msgid "接收观测"
+msgstr ""
 
 msgid "接收观测不可用，不能确认队列或丢包情况。"
 msgstr ""
@@ -2515,13 +3370,10 @@ msgstr ""
 msgid "接收观测已过期或连接已改变，旧数据不能代表当前网络。"
 msgstr ""
 
-msgid "接管的 LAN 接口（可多选）"
-msgstr ""
-
 msgid "接管范围"
-msgstr ""
+msgstr "Routing Scope"
 
-msgid "接管范围与分流"
+msgid "接管范围与分流模式"
 msgstr ""
 
 msgid "接管范围已更新，等待出口和 DNS 就绪"
@@ -2530,10 +3382,16 @@ msgstr ""
 msgid "接管设备："
 msgstr ""
 
+msgid "控制通道异常"
+msgstr "Control path unavailable"
+
 msgid "推荐"
 msgstr ""
 
 msgid "提交响应未给出明确任务状态，请只读检查结果；不能据此确认创建成功。"
+msgstr ""
+
+msgid "提交本页的全部编辑，包括折叠区域。线路可能短暂重连，请以后台核对结果为准。"
 msgstr ""
 
 msgid "握手失败："
@@ -2542,7 +3400,13 @@ msgstr ""
 msgid "搜索内容 "
 msgstr ""
 
+msgid "搜索名称、IP 或 MAC 地址"
+msgstr ""
+
 msgid "搜索域名或 IP 网段"
+msgstr ""
+
+msgid "搜索时间、保护范围或原因"
 msgstr ""
 
 msgid "搜索规则"
@@ -2551,17 +3415,26 @@ msgstr ""
 msgid "搜索规则内容"
 msgstr ""
 
+msgid "搜索设备"
+msgstr ""
+
+msgid "搜索设备或 MAC 地址"
+msgstr ""
+
 msgid "撤销与删除"
 msgstr "Revoke and Delete"
 
 msgid "撤销个人排除后，此条目是否生效取决于当前订阅或个人新增内容。"
 msgstr ""
 
-msgid "撤销会使已导出的配置失效。删除本地记录不会代替云端撤销。"
-msgstr "Revoking invalidates exported profiles. Deleting a local record leaves the cloud registration in place."
+msgid "撤销会使已导出的配置失效。云端确认撤销后，才能删除本地记录。"
+msgstr "Revocation invalidates exported profiles. Delete the local record only after cloud confirmation."
 
 msgid "撤销排除"
 msgstr ""
+
+msgid "撤销此客户端注册"
+msgstr "Revoke client registration"
 
 msgid "操作"
 msgstr "Actions"
@@ -2575,11 +3448,17 @@ msgstr ""
 msgid "操作说明"
 msgstr ""
 
-msgid "支持 v2/v3 JSON，文件上限 256 KiB。导出前会检查可导入性，超过上限会明确报错，不截断设置。"
+msgid "支持 v2/v3 JSON 和独立个人规则。文件上限 256 KiB，主配置加设备最多 64 节，最多同时启用 8 条设备策略。"
+msgstr "Supports v2/v3 JSON and separate personal rules. Limit 256 KiB, 64 sections including main and up to 8 active device policies."
+
+msgid "收起"
 msgstr ""
 
 msgid "改为 %s 并选用"
 msgstr "Switch to %s and select"
+
+msgid "改为只读对照"
+msgstr "Switch to observation"
 
 msgid "改动后先保存并读取区域 / 部署；HTTPS 就绪后仍需独立联网检测。"
 msgstr ""
@@ -2590,10 +3469,19 @@ msgstr "Use saved service authorization without a link"
 msgid "放弃 DNS 草稿"
 msgstr "Discard DNS draft"
 
+msgid "故障切换与人工恢复"
+msgstr ""
+
+msgid "故障自动切换"
+msgstr ""
+
 msgid "断网保护"
 msgstr "Kill Switch"
 
 msgid "断网保护已取消"
+msgstr ""
+
+msgid "断网保护检查"
 msgstr ""
 
 msgid "断网保护记录"
@@ -2629,14 +3517,14 @@ msgstr "Waiting to apply new settings"
 msgid "无"
 msgstr ""
 
-msgid "无已启用设备策略"
-msgstr "No enabled device policies"
-
 msgid "无有效握手"
 msgstr ""
 
 msgid "无有效结果"
 msgstr ""
+
+msgid "无法导入，请核对设置字段"
+msgstr "Import failed. Check the settings."
 
 msgid "无法确认防火墙规则"
 msgstr ""
@@ -2665,6 +3553,9 @@ msgstr "Previous configuration active. New configuration pending."
 msgid "旧金山"
 msgstr "San Francisco"
 
+msgid "时间"
+msgstr "Time"
+
 msgid "显示已生效的 DNS，表单未保存的修改不会用于检测。清理只作用于本插件缓存，不重启隧道，也不清除动态分流规则。"
 msgstr ""
 
@@ -2674,7 +3565,19 @@ msgstr ""
 msgid "显示私密订阅链接"
 msgstr "Show Private Subscription Link"
 
+msgid "智能优选"
+msgstr ""
+
+msgid "智能优选与故障切换"
+msgstr "Automatic ranking and failover"
+
+msgid "智能优选将暂存，请在连接入口确认启用。个人规则排除、登录身份和备用凭据需单独核对。"
+msgstr "Smart selection will be staged. Confirm it on the endpoint page. Check personal exclusions, login and backup credentials separately."
+
 msgid "暂不能确认"
+msgstr ""
+
+msgid "暂无事件记录"
 msgstr ""
 
 msgid "暂无成功记录"
@@ -2683,20 +3586,26 @@ msgstr ""
 msgid "暂无本路由器创建记录。"
 msgstr "No deployments recorded on this router."
 
+msgid "暂无条目"
+msgstr ""
+
 msgid "暂无记录"
 msgstr ""
 
-msgid "暂时无法确认 WARP 安装状态。请到「WARP 安装与更新」刷新本机状态。"
-msgstr ""
+msgid "暂时无法确认 WARP 安装状态。请到「系统维护 → 安装与更新」刷新本机状态。"
+msgstr "WARP installation status unknown. Refresh under System Maintenance → Installation and Updates."
 
-msgid "暂时无法确认 WARP 安装状态。请到「WARP 安装与更新」刷新本机状态，再继续设置。"
-msgstr ""
+msgid "暂时无法确认 WARP 安装状态。请到「系统维护 → 安装与更新」刷新本机状态，再继续设置。"
+msgstr "WARP installation status unknown. Refresh under System Maintenance → Installation and Updates before continuing."
 
 msgid "暂时无法确认 WARP 安装状态，请刷新本机状态后再登录。"
 msgstr ""
 
 msgid "暂时无法读取宽带下发 DNS，请重试。"
 msgstr ""
+
+msgid "暂时没有合格的备用入口"
+msgstr "No suitable standby endpoints"
 
 msgid "暂未取得有效的 DNS 检测结果"
 msgstr ""
@@ -2708,6 +3617,15 @@ msgid "暂未取得独立 DNS 状态"
 msgstr ""
 
 msgid "暂未观测到客户端公网 UDP 连接，不能据此认定没有丢包。"
+msgstr ""
+
+msgid "暂缓使用"
+msgstr "Cooling down"
+
+msgid "更换出口"
+msgstr ""
+
+msgid "更换协议"
 msgstr ""
 
 msgid "更改上游 DNS 传输"
@@ -2730,6 +3648,9 @@ msgstr "Update Private Subscription"
 
 msgid "更新计划"
 msgstr ""
+
+msgid "替换全部个人规则"
+msgstr "Replace all personal rules"
 
 msgid "替换路由器中为本团队保存的服务授权"
 msgstr "Replace This Team's Saved Service Authorization"
@@ -2755,8 +3676,17 @@ msgstr "Register at most 8 IPv6 proxy exits."
 msgid "最终绑定的子域名"
 msgstr ""
 
+msgid "最近一次自动测量"
+msgstr "Last automatic measurement"
+
+msgid "最近事件"
+msgstr ""
+
 msgid "最近云端核对："
 msgstr "Last verified in the cloud: "
+
+msgid "最近动态"
+msgstr ""
 
 msgid "最近尝试："
 msgstr ""
@@ -2767,7 +3697,16 @@ msgstr ""
 msgid "最近操作结果"
 msgstr ""
 
+msgid "最近更新"
+msgstr ""
+
 msgid "最近更新："
+msgstr ""
+
+msgid "最近检测"
+msgstr ""
+
+msgid "最近结果"
 msgstr ""
 
 msgid "最近读取："
@@ -2780,6 +3719,9 @@ msgid "最近连接成功"
 msgstr ""
 
 msgid "最近采样峰值："
+msgstr ""
+
+msgid "最近采样的上下行合计速率"
 msgstr ""
 
 msgid "有尚未保存的候选修改；保存后才能逐项检测或应用。"
@@ -2809,6 +3751,12 @@ msgstr ""
 msgid "未完整通过"
 msgstr ""
 
+msgid "未找到匹配功能"
+msgstr ""
+
+msgid "未接管"
+msgstr "Unmanaged"
+
 msgid "未收到有效的 WARP 出口检测结果。"
 msgstr ""
 
@@ -2833,8 +3781,14 @@ msgstr ""
 msgid "未检测 / 旧结果已过期"
 msgstr ""
 
+msgid "未测量"
+msgstr ""
+
 msgid "未知"
 msgstr ""
+
+msgid "未知协议"
+msgstr "Unknown protocol"
 
 msgid "未知来源"
 msgstr ""
@@ -2845,7 +3799,19 @@ msgstr "Unknown Option"
 msgid "未确认"
 msgstr "Unconfirmed"
 
+msgid "未确认启用"
+msgstr ""
+
+msgid "未确认调度方式，请刷新核对"
+msgstr "Scheduling mode unconfirmed. Refresh to check."
+
+msgid "未确认连接"
+msgstr ""
+
 msgid "未设置"
+msgstr ""
+
+msgid "未选择"
 msgstr ""
 
 msgid "未选择受保护设备"
@@ -2866,11 +3832,17 @@ msgstr "This team has saved service authorization. Select it to skip the email l
 msgid "本团队已保存服务授权，无需填写链接。确认条款后即可为此设备申请独立身份。"
 msgstr "No link needed. Accept the terms to request a separate identity using saved service authorization."
 
+msgid "本地 IPv6 需核对系统规则"
+msgstr "Check system rules for local IPv6"
+
 msgid "本地分流暂不可用，正在恢复"
 msgstr ""
 
 msgid "本地客户端记录已创建，可以继续授权并注册。"
 msgstr "Client created locally. Continue with authorization and registration."
+
+msgid "本地或保留地址"
+msgstr "Local or reserved address"
 
 msgid "本批因设置变化中断"
 msgstr ""
@@ -2884,8 +3856,8 @@ msgstr ""
 msgid "本机受管 DNS 入口解析通过"
 msgstr ""
 
-msgid "本机已有注册资料。到「账户与协议」准备登录环境并检查账户，确认能读取出口。"
-msgstr ""
+msgid "本机已有注册资料。到「家庭线路 → 主线路 → 账户管理」准备登录环境并检查账户，确认能读取出口。"
+msgstr "Registration found. Prepare sign-in and verify access to exits under Home Connection → Main Connection → Account Management."
 
 msgid "本机已有注册资料。请先准备登录环境。"
 msgstr ""
@@ -2896,10 +3868,16 @@ msgstr ""
 msgid "本机有 WARP 注册记录"
 msgstr "A local WARP registration record exists"
 
+msgid "本机版本"
+msgstr ""
+
 msgid "本机管理文件"
 msgstr ""
 
 msgid "本机管理配置"
+msgstr ""
+
+msgid "本次保存结果未确认，请重新读取并核对设置，勿重复提交。"
 msgstr ""
 
 msgid "本次刷新失败"
@@ -2947,13 +3925,25 @@ msgstr ""
 msgid "本路由器配置"
 msgstr ""
 
+msgid "本轮已测，暂无合格入口"
+msgstr "Probed, no eligible endpoint"
+
 msgid "本轮推荐入口："
 msgstr ""
 
 msgid "本页使用各操作按钮单独提交；只保存同步间隔不会重连，应用入口可能重连。"
 msgstr ""
 
+msgid "本页有未提交的编辑，请核对后保存。"
+msgstr ""
+
 msgid "权限添加：账户 → Workers Scripts → 编辑；区域 → Zone → 读取；区域 → DNS → 读取；区域 → Workers Routes → 编辑。不要使用 Global API Key。"
+msgstr ""
+
+msgid "条"
+msgstr ""
+
+msgid "来源与校验"
 msgstr ""
 
 msgid "来源与频率"
@@ -2971,8 +3961,20 @@ msgstr ""
 msgid "来源说明"
 msgstr ""
 
+msgid "查找功能"
+msgstr ""
+
+msgid "查找功能，例如 DNS、入口、备份"
+msgstr ""
+
+msgid "查看"
+msgstr ""
+
 msgid "查看 GL.iNet 记录的累计用量。"
 msgstr "View traffic totals recorded by GL.iNet."
+
+msgid "查看主线路"
+msgstr "View Main Connection"
 
 msgid "查看保存节点与检测结果"
 msgstr ""
@@ -2980,38 +3982,74 @@ msgstr ""
 msgid "查看候选与逐项结果"
 msgstr ""
 
+msgid "查看全部"
+msgstr ""
+
 msgid "查看分流"
 msgstr "View Routing"
 
+msgid "查看分流依据"
+msgstr "Inspect routing decision"
+
+msgid "查看备用  ›"
+msgstr ""
+
 msgid "查看官方团队名称说明"
+msgstr ""
+
+msgid "查看实时状态"
 msgstr ""
 
 msgid "查看当前出口和接管范围"
 msgstr ""
 
+msgid "查看恢复记录"
+msgstr ""
+
+msgid "查看接管范围  ›"
+msgstr ""
+
 msgid "查看条件详情"
 msgstr "View prerequisite details"
+
+msgid "查看来源记录"
+msgstr "View source details"
 
 msgid "查看线路路径"
 msgstr "View Traffic Paths"
 
+msgid "查看结果"
+msgstr ""
+
+msgid "查看触发条件"
+msgstr ""
+
 msgid "查看设备"
 msgstr "View Devices"
+
+msgid "查看设备  ›"
+msgstr ""
 
 msgid "查看详情"
 msgstr "View Details"
 
-msgid "查看账户与协议"
-msgstr "View account and protocol"
+msgid "查看说明"
+msgstr ""
 
 msgid "查看运行诊断"
 msgstr "View runtime diagnostics"
+
+msgid "查看连接恢复、内存观测与保护状态变化。"
+msgstr ""
 
 msgid "查看连接状态"
 msgstr "View connection status"
 
 msgid "查询 Worker 实例切换记录"
 msgstr ""
+
+msgid "查询对象"
+msgstr "Query"
 
 msgid "查询未完成，可重新搜索或刷新"
 msgstr ""
@@ -3022,17 +4060,29 @@ msgstr ""
 msgid "标签页无法保留草稿，离开前请先保存。"
 msgstr "Draft storage is unavailable. Save your changes before leaving."
 
+msgid "校验摘要"
+msgstr ""
+
 msgid "核对 IPv6 策略"
 msgstr "Review IPv6 policy"
 
 msgid "核对实际出口与联网"
 msgstr ""
 
+msgid "核对并应用"
+msgstr ""
+
 msgid "核对并应用异常候选"
 msgstr ""
 
+msgid "核对未完成维护"
+msgstr "Review incomplete maintenance"
+
 msgid "核对设备"
 msgstr "Check Devices"
+
+msgid "核验出口"
+msgstr ""
 
 msgid "检查 IPv6 代理条件（只读）"
 msgstr "Check IPv6 proxy prerequisites (read-only)"
@@ -3046,13 +4096,34 @@ msgstr ""
 msgid "检查名称和子域名是否占用"
 msgstr ""
 
+msgid "检查明细"
+msgstr ""
+
+msgid "检查更新"
+msgstr ""
+
+msgid "检查未完成"
+msgstr ""
+
+msgid "检查网站"
+msgstr ""
+
 msgid "检查账户"
 msgstr "Check account"
 
 msgid "检查部署与证书状态"
 msgstr ""
 
+msgid "检查频率"
+msgstr ""
+
+msgid "检测 DNS"
+msgstr ""
+
 msgid "检测 HTTPS 能否建立连接；耗时不是 Ping，也不代表视频速度或网站登录一定可用。"
+msgstr ""
+
+msgid "检测与启用"
 msgstr ""
 
 msgid "检测与测速"
@@ -3067,13 +4138,16 @@ msgstr ""
 msgid "检测出口地区"
 msgstr "Check exit region"
 
-msgid "检测到 WARP 文件或未完成的维护。请到「WARP 安装与更新」核对状态。"
-msgstr ""
+msgid "检测到 WARP 文件或未完成的维护。请到「系统维护 → 安装与更新」核对状态。"
+msgstr "WARP files or unfinished maintenance detected. Review System Maintenance → Installation and Updates."
 
 msgid "检测到规则数量异常下降，本次候选尚未覆盖当前版本："
 msgstr ""
 
 msgid "检测到防火墙流量卸载"
+msgstr ""
+
+msgid "检测失败"
 msgstr ""
 
 msgid "检测实际出口地区"
@@ -3091,14 +4165,29 @@ msgstr ""
 msgid "检测线路"
 msgstr ""
 
+msgid "检测解析"
+msgstr ""
+
+msgid "检测通过"
+msgstr ""
+
 msgid "检测通过后手动启用备用。"
 msgstr "Enable the backup manually after testing."
+
+msgid "概览"
+msgstr "Overview"
+
+msgid "模式域名名单"
+msgstr "Mode domain list"
 
 msgid "正在优选，已完成 "
 msgstr ""
 
 msgid "正在准备或更新订阅。"
 msgstr "Preparing or updating the subscription."
+
+msgid "正在切换入口"
+msgstr "Switching endpoint"
 
 msgid "正在切换，等待后台确认…"
 msgstr ""
@@ -3117,6 +4206,9 @@ msgstr ""
 
 msgid "正在恢复已保存的设置"
 msgstr ""
+
+msgid "正在恢复设备 DNS"
+msgstr "Restoring device DNS"
 
 msgid "正在提交 DNS 检测…"
 msgstr ""
@@ -3148,6 +4240,9 @@ msgstr "Checking account access…"
 msgid "正在检查账户，出口读取最长约 18 秒。"
 msgstr ""
 
+msgid "正在检测"
+msgstr ""
+
 msgid "正在检测地区…"
 msgstr "Checking exit region…"
 
@@ -3172,8 +4267,14 @@ msgstr ""
 msgid "正在测量入口握手…"
 msgstr ""
 
+msgid "正在测量备用入口"
+msgstr "Checking standby endpoints"
+
 msgid "正在独立检测，最长约 90 秒；主线路未切换…"
 msgstr ""
+
+msgid "正在等待下一次检查"
+msgstr "Waiting for the next check"
 
 msgid "正在等待开关状态确认。"
 msgstr "Waiting for the power switch to be confirmed."
@@ -3244,14 +4345,23 @@ msgstr ""
 msgid "正在重新读取运行状态…"
 msgstr "Reading runtime state again…"
 
+msgid "正在验证备用入口"
+msgstr "Verifying standby endpoint"
+
 msgid "正常"
 msgstr "Operational"
+
+msgid "正常监测"
+msgstr "Monitoring"
 
 msgid "此候选因规则数量异常下降而被暂缓。确认后以此候选替换已保存订阅，个人覆盖继续保留。"
 msgstr ""
 
 msgid "此地址仅通过 %s 测试。选用时会同时修改国内和代理 DNS 共用的传输设置，保存并应用后生效。"
 msgstr "This resolver passed only over %s. Selecting it also changes the transport shared by domestic and proxy DNS. Save and apply to use the changes."
+
+msgid "此客户端尚未注册，可以删除本地记录。"
+msgstr "This client is not registered. You can delete the local record."
 
 msgid "此时段没有采集数据"
 msgstr ""
@@ -3265,16 +4375,40 @@ msgstr ""
 msgid "此记录属于其他团队，请为当前团队新增客户端。"
 msgstr "This record belongs to another team. Add a client for the current team."
 
+msgid "每 6 小时核对官方地址"
+msgstr "Check official addresses every 6 hours"
+
+msgid "每个客户端可单独选择协议和出口。注册和导出完成后，仍需在手机上核验实际连接。"
+msgstr ""
+
+msgid "每日代理和直连流量"
+msgstr ""
+
 msgid "每日定时重建 WARP"
 msgstr "Daily WARP restart"
 
 msgid "每日定时重建 WARP 客户端"
 msgstr "Daily scheduled WARP client rebuild"
 
+msgid "每日重建"
+msgstr "Daily rebuild"
+
+msgid "每日重建 WARP"
+msgstr ""
+
 msgid "每条注册使用一种协议。"
 msgstr "Each registration uses one protocol."
 
+msgid "每秒速度范围"
+msgstr ""
+
 msgid "没有 API 令牌？按这里创建（新手指引）"
+msgstr ""
+
+msgid "没有匹配的保护记录"
+msgstr ""
+
+msgid "没有匹配的设备"
 msgstr ""
 
 msgid "没有受保护设备"
@@ -3283,10 +4417,19 @@ msgstr ""
 msgid "没有当前有效的推荐结果；历史结果或没有通过的入口不能当作已完成优化。"
 msgstr ""
 
+msgid "没有符合条件的入口"
+msgstr "No eligible endpoint"
+
 msgid "没有符合条件的规则。可清空搜索，或选择其他分类、内容范围。"
 msgstr ""
 
 msgid "没有采集数据"
+msgstr ""
+
+msgid "注册与授权"
+msgstr ""
+
+msgid "注册信息"
 msgstr ""
 
 msgid "注册后分配"
@@ -3298,6 +4441,9 @@ msgstr "Exit and import options after registration"
 msgid "注册此路由器"
 msgstr ""
 
+msgid "注册状态"
+msgstr ""
+
 msgid "注册独立客户端"
 msgstr "Register Client"
 
@@ -3307,10 +4453,16 @@ msgstr "Registration Checked"
 msgid "洛杉矶"
 msgstr "Los Angeles"
 
+msgid "流量与采样"
+msgstr ""
+
 msgid "流量统计时段"
 msgstr "Traffic Period"
 
 msgid "流量观测"
+msgstr ""
+
+msgid "流量趋势"
 msgstr ""
 
 msgid "测一下"
@@ -3320,6 +4472,9 @@ msgid "测试 WARP 启动解析"
 msgstr ""
 
 msgid "测试代理 DNS 候选"
+msgstr ""
+
+msgid "测试候选"
 msgstr ""
 
 msgid "测试国内 DNS 候选"
@@ -3343,10 +4498,13 @@ msgstr ""
 msgid "测速期间暂停受管设备的代理流量，受保护设备保持断网。测速最长 %s 秒，随后恢复已保存配置。"
 msgstr ""
 
+msgid "测速未完成"
+msgstr ""
+
 msgid "测速站点限流"
 msgstr ""
 
-msgid "测速结果"
+msgid "测速详情"
 msgstr ""
 
 msgid "测速超时"
@@ -3355,11 +4513,17 @@ msgstr ""
 msgid "测量已有候选"
 msgstr ""
 
+msgid "测量或校验失败，将稍后重试"
+msgstr "Check failed. Retrying later"
+
 msgid "测量未完成"
 msgstr ""
 
 msgid "测量线路速度和网站连通性"
 msgstr "Measure throughput and website connectivity"
+
+msgid "测量记录已过期或与当前线路、候选不匹配，请重新测量。"
+msgstr "Results expired or no longer match this connection or candidate list. Measure again."
 
 msgid "测量路由器到出口的速度，局域网设备体验需另测。"
 msgstr ""
@@ -3371,6 +4535,9 @@ msgid "浏览规则，维护长期保留的个人新增和排除"
 msgstr "Browse rules and manage persistent additions and exclusions"
 
 msgid "淘宝（直连）"
+msgstr ""
+
+msgid "添加"
 msgstr ""
 
 msgid "添加个人规则"
@@ -3386,6 +4553,9 @@ msgid "添加设备策略"
 msgstr "Add Device Policy"
 
 msgid "清理本插件 DNS 缓存"
+msgstr ""
+
+msgid "清理缓存"
 msgstr ""
 
 msgid "清除本机 API 令牌"
@@ -3406,11 +4576,23 @@ msgstr ""
 msgid "点击下方按钮。它只启动独立登录环境，不接管局域网，不需要先打开总开关。"
 msgstr ""
 
+msgid "版本与订阅"
+msgstr ""
+
+msgid "版本信息"
+msgstr ""
+
 msgid "版本待读取"
 msgstr "Loading Version"
 
 msgid "版本未知"
 msgstr "Unknown Version"
+
+msgid "版本检查详情"
+msgstr ""
+
+msgid "版本详情"
+msgstr ""
 
 msgid "状态变化"
 msgstr ""
@@ -3433,6 +4615,12 @@ msgstr ""
 msgid "独立 DNS 随分流启动，当前尚未运行。"
 msgstr "Dedicated DNS starts with routing and is currently stopped."
 
+msgid "独立出口"
+msgstr ""
+
+msgid "独立客户端"
+msgstr ""
+
 msgid "独立开关"
 msgstr "Routing Switch"
 
@@ -3451,6 +4639,9 @@ msgstr ""
 msgid "独立维护始终直连和始终代理的规则"
 msgstr "Manage always-direct and always-proxied rules"
 
+msgid "独立缓存"
+msgstr ""
+
 msgid "独立设备策略"
 msgstr "Per-device policies"
 
@@ -3461,6 +4652,12 @@ msgid "生效国内上游："
 msgstr ""
 
 msgid "用当前 Worker 测试最多 8 个入口。"
+msgstr ""
+
+msgid "界面样式加载失败，请刷新重试。"
+msgstr ""
+
+msgid "登录准备和授权"
 msgstr ""
 
 msgid "登录并读取 Cloudflare 出口"
@@ -3487,8 +4684,17 @@ msgstr ""
 msgid "登录环境运行，分流已关闭"
 msgstr "Login environment running. Routing is off."
 
+msgid "登录身份、订阅、备用授权、运行环境、个人规则和历史统计需另行核对。"
+msgstr ""
+
 msgid "登录身份与主线路连接协议"
 msgstr "Sign-in and primary tunnel protocol"
+
+msgid "登记与核验"
+msgstr ""
+
+msgid "登记与核验  ›"
+msgstr ""
 
 msgid "百度（直连）"
 msgstr ""
@@ -3520,8 +4726,17 @@ msgstr "Direct Import / QR Code"
 msgid "直接连接节点域名 · 443"
 msgstr ""
 
-msgid "直接选择账户出口与接管范围"
-msgstr "Choose an account exit and routing scope"
+msgid "直连"
+msgstr ""
+
+msgid "直连与 IPv6"
+msgstr ""
+
+msgid "直连与 IPv6 策略"
+msgstr ""
+
+msgid "直连与代理域名有重叠，直连优先"
+msgstr "Direct and proxy domains overlap. Direct takes precedence."
 
 msgid "直连和代理各最多下载 200 MB。测速从路由器发起。"
 msgstr ""
@@ -3535,13 +4750,19 @@ msgstr ""
 msgid "直连检测异常"
 msgstr "Direct check issue"
 
+msgid "直连流量会使用本地 IPv6，可能暴露宽带出口。"
+msgstr "Direct traffic uses local IPv6 and may reveal your ISP address."
+
 msgid "直连线路 · 已观测"
 msgstr "Direct · Observed"
 
-msgid "看到「登录环境已就绪」后，再点击「邮箱登录」。如缺少运行环境，先去「WARP 安装与更新」完成安装。"
-msgstr ""
+msgid "看到「登录环境已就绪」后，再点击「邮箱登录」。如缺少运行环境，先去「系统维护 → 安装与更新」完成安装。"
+msgstr "When sign-in is ready, choose email sign-in. If needed, install the runtime first under System Maintenance → Installation and Updates."
 
 msgid "短暂中断，等待原客户端恢复"
+msgstr ""
+
+msgid "短样本"
 msgstr ""
 
 msgid "短测，非带宽上限"
@@ -3553,10 +4774,19 @@ msgstr "Confirm"
 msgid "确认个人新增"
 msgstr ""
 
+msgid "确认保存并应用"
+msgstr ""
+
 msgid "确认删除个人新增"
 msgstr ""
 
 msgid "确认变更"
+msgstr ""
+
+msgid "确认导入个人规则"
+msgstr "Confirm personal rule import"
+
+msgid "确认导入后，主开关与单机策略保持关闭。策略内容继续保留。"
 msgstr ""
 
 msgid "确认应用异常候选"
@@ -3601,16 +4831,34 @@ msgstr ""
 msgid "确认长期排除"
 msgstr ""
 
+msgid "离线安装"
+msgstr ""
+
+msgid "离线安装与自检"
+msgstr ""
+
+msgid "离线导入运行环境，核对文件校验码。"
+msgstr ""
+
 msgid "私人备用节点链接"
 msgstr ""
 
 msgid "私密 API 令牌"
 msgstr ""
 
+msgid "私密订阅与导出"
+msgstr ""
+
+msgid "私密订阅尚未移除，请先停止订阅。"
+msgstr "Stop the private subscription before deleting this record."
+
 msgid "移除"
 msgstr ""
 
 msgid "空答案"
+msgstr ""
+
+msgid "立即更新"
 msgstr ""
 
 msgid "立即更新已保存来源"
@@ -3619,17 +4867,41 @@ msgstr ""
 msgid "站点返回 HTTP "
 msgstr ""
 
+msgid "第 %s 步"
+msgstr ""
+
+msgid "等待 MASQUE 主线路就绪"
+msgstr "Waiting for MASQUE"
+
 msgid "等待 WARP 实例启动"
 msgstr ""
 
 msgid "等待主线路开始测速"
 msgstr ""
 
+msgid "等待人工核对"
+msgstr "Awaiting manual review"
+
+msgid "等待其他任务"
+msgstr "Waiting for another task"
+
 msgid "等待出口和 DNS 就绪"
 msgstr ""
 
+msgid "等待原线路恢复"
+msgstr "Waiting for the original line"
+
+msgid "等待同步 IPv4 候选"
+msgstr "Waiting for IPv4 candidates"
+
+msgid "等待后台确认"
+msgstr "Awaiting supervisor confirmation"
+
 msgid "等待后台联网检测"
 msgstr "Waiting for automatic connectivity checks"
+
+msgid "等待后台记录"
+msgstr "Awaiting supervisor records"
 
 msgid "等待开始"
 msgstr "Ready to start"
@@ -3646,6 +4918,9 @@ msgstr "Wait for the current backup operation to finish."
 msgid "等待当前转发操作完成。"
 msgstr ""
 
+msgid "等待恢复窗口"
+msgstr "Waiting for recovery window"
+
 msgid "等待本次 DNS 检测作业，最长约 40 秒…"
 msgstr ""
 
@@ -3655,7 +4930,13 @@ msgstr ""
 msgid "等待核对设备地址"
 msgstr "Waiting to verify device addresses"
 
+msgid "等待核验"
+msgstr ""
+
 msgid "等待检测"
+msgstr ""
+
+msgid "等待确认可用副本"
 msgstr ""
 
 msgid "等待结果"
@@ -3664,11 +4945,17 @@ msgstr ""
 msgid "等待设备 DHCP 租约"
 msgstr ""
 
+msgid "等待读取客户端"
+msgstr ""
+
 msgid "等待超过120秒，结果尚未确认；请读取当前状态，勿将保存成功当成已应用。"
 msgstr ""
 
 msgid "等待连接"
 msgstr "Waiting for Connection"
+
+msgid "等待首次测量"
+msgstr "Waiting for first measurement"
 
 msgid "答案异常"
 msgstr ""
@@ -3676,11 +4963,44 @@ msgstr ""
 msgid "策略路由表"
 msgstr ""
 
+msgid "策略预览"
+msgstr ""
+
+msgid "筛选保护记录"
+msgstr ""
+
+msgid "管理"
+msgstr ""
+
+msgid "管理  ›"
+msgstr ""
+
+msgid "管理与回滚"
+msgstr ""
+
 msgid "管理全部出口 →"
+msgstr ""
+
+msgid "管理出口  ›"
 msgstr ""
 
 msgid "管理手机等设备的独立身份与出口，不影响路由器主线路、DNS 和分流。"
 msgstr "Manage separate identities and exits for phones and other devices. Router settings are unaffected."
+
+msgid "管理授权"
+msgstr ""
+
+msgid "管理独立客户端  ›"
+msgstr ""
+
+msgid "管理策略"
+msgstr ""
+
+msgid "管理节点"
+msgstr ""
+
+msgid "管理设备策略"
+msgstr ""
 
 msgid "粘贴 VLESS＋WS＋TLS 链接"
 msgstr ""
@@ -3703,19 +5023,40 @@ msgstr "Paste link"
 msgid "系统会检查占用；不用先到 Cloudflare 添加这条 DNS。"
 msgstr ""
 
+msgid "系统维护"
+msgstr "System Maintenance"
+
 msgid "累计"
 msgstr "Total"
 
 msgid "累计为自此时间起的观测下限："
 msgstr ""
 
+msgid "累计用量"
+msgstr ""
+
 msgid "约每 100 毫秒采样，每秒更新。队列表示内核接收内存，峰值取最近约 60 秒。新增丢弃从各连接建立观测基线后累计，包含已识别隧道和其他公网 UDP。"
 msgstr ""
+
+msgid "线路"
+msgstr ""
+
+msgid "线路健康检查失败"
+msgstr "Route health check failed"
+
+msgid "线路对比"
+msgstr "Line comparison"
 
 msgid "线路对比测速中"
 msgstr ""
 
 msgid "线路已变化，本次结果失效。"
+msgstr ""
+
+msgid "线路应用失败"
+msgstr "Could not apply route"
+
+msgid "线路恢复或核验中，请稍后再测速。"
 msgstr ""
 
 msgid "线路或候选已变化，请重新测量。"
@@ -3727,8 +5068,14 @@ msgstr ""
 msgid "线路测速"
 msgstr ""
 
+msgid "线路状态或原出口未确认，未切换"
+msgstr "Connection or original egress unconfirmed. No switch made"
+
 msgid "线路等待恢复"
 msgstr "Waiting for tunnel recovery"
+
+msgid "线路诊断明细"
+msgstr ""
 
 msgid "线路运行后可检测地区。"
 msgstr "You can check the region once the connection is running."
@@ -3760,7 +5107,13 @@ msgstr ""
 msgid "结束登录准备"
 msgstr "End login preparation"
 
+msgid "结束登录准备后保持关闭。"
+msgstr ""
+
 msgid "结果"
+msgstr ""
+
+msgid "结果来自路由器，终端是否可用仍需在设备上核验。"
 msgstr ""
 
 msgid "结果记录时间："
@@ -3769,13 +5122,37 @@ msgstr ""
 msgid "统计口径与采样详情"
 msgstr ""
 
+msgid "继续编辑"
+msgstr ""
+
+msgid "继续设置"
+msgstr ""
+
 msgid "继续邮箱授权"
 msgstr "Resume email authorization"
+
+msgid "维护"
+msgstr ""
 
 msgid "缓存条目："
 msgstr ""
 
+msgid "编辑"
+msgstr ""
+
+msgid "编辑接管范围"
+msgstr ""
+
+msgid "编辑来源"
+msgstr ""
+
 msgid "编辑来源与频率"
+msgstr ""
+
+msgid "编辑清单"
+msgstr ""
+
+msgid "编辑范围"
 msgstr ""
 
 msgid "编辑设备策略"
@@ -3784,22 +5161,52 @@ msgstr "Edit Device Policy"
 msgid "缺少本次保存确认，未启动登录环境"
 msgstr ""
 
+msgid "缺少采样"
+msgstr ""
+
 msgid "网站"
+msgstr ""
+
+msgid "网站与 DNS"
+msgstr ""
+
+msgid "网站与 DNS 检测"
 msgstr ""
 
 msgid "网站检测"
 msgstr "Website test"
 
+msgid "网站规则"
+msgstr ""
+
+msgid "网站连通"
+msgstr ""
+
+msgid "网站连通性"
+msgstr ""
+
 msgid "网站连通性检测"
+msgstr ""
+
+msgid "网络诊断"
+msgstr ""
+
+msgid "网络运行正常"
 msgstr ""
 
 msgid "联网检测"
 msgstr "Run Connection Checks"
 
+msgid "自动"
+msgstr ""
+
 msgid "自动优选"
 msgstr ""
 
 msgid "自动优选 Cloudflare 入口 IP"
+msgstr ""
+
+msgid "自动同步"
 msgstr ""
 
 msgid "自动更新使用已保存的来源与间隔。"
@@ -3810,6 +5217,15 @@ msgstr ""
 
 msgid "自动更新频率"
 msgstr ""
+
+msgid "自动检查"
+msgstr ""
+
+msgid "自动测量"
+msgstr "Automatic measurement"
+
+msgid "自动测量异常，等待重试"
+msgstr "Automatic probe failed, waiting to retry"
 
 msgid "自动读取失败，尚未填写或保存，请稍后重试。"
 msgstr ""
@@ -3823,6 +5239,12 @@ msgstr ""
 msgid "自定义 IPv4，最多 4 个"
 msgstr ""
 
+msgid "自定义代理 IP"
+msgstr "Custom proxy IP"
+
+msgid "自定义代理域名"
+msgstr "Custom proxy domain"
+
 msgid "自定义分流"
 msgstr "Custom Routing"
 
@@ -3832,11 +5254,23 @@ msgstr ""
 msgid "自定义地址 / 保留当前地址"
 msgstr ""
 
+msgid "自定义直连 IP"
+msgstr "Custom direct IP"
+
+msgid "自定义直连域名"
+msgstr "Custom direct domain"
+
 msgid "自己填写"
 msgstr ""
 
 msgid "至少保留一项候选。"
 msgstr "Keep at least one candidate."
+
+msgid "节点导入与部署记录"
+msgstr ""
+
+msgid "若刚升级且尚未重启，请在方便时重启 imOK 插件。"
+msgstr "If you have just upgraded, restart the imOK plugin when convenient. "
 
 msgid "若浏览器询问是否打开电脑上的 Cloudflare 应用，选择取消。你要注册的是新路由器，不是这台电脑。"
 msgstr ""
@@ -3847,6 +5281,15 @@ msgstr "Virtual IPv4"
 msgid "虚拟 IPv6"
 msgstr "Virtual IPv6"
 
+msgid "补充候选"
+msgstr "Supplementary candidate"
+
+msgid "补充候选（非客户端下发）"
+msgstr "Additional candidates outside the client list"
+
+msgid "表单中还有未提交的修改"
+msgstr "There are unsubmitted changes in the form"
+
 msgid "西雅图"
 msgstr "Seattle"
 
@@ -3855,9 +5298,6 @@ msgstr ""
 
 msgid "观测开始："
 msgstr ""
-
-msgid "规则与更新"
-msgstr "Rules and Updates"
 
 msgid "规则与更新页面"
 msgstr ""
@@ -3880,6 +5320,9 @@ msgstr ""
 msgid "规则分类 "
 msgstr ""
 
+msgid "规则分类与检索"
+msgstr ""
+
 msgid "规则变更可能影响受管设备的分流；保存成功后仍需确认运行状态。版本已变化或候选已过期时，操作会拒绝执行。"
 msgstr ""
 
@@ -3887,6 +5330,9 @@ msgid "规则变更未完成："
 msgstr ""
 
 msgid "规则已保存，正在确认实际生效状态。"
+msgstr ""
+
+msgid "规则库"
 msgstr ""
 
 msgid "规则更新反馈"
@@ -3907,10 +5353,16 @@ msgstr ""
 msgid "规则正在更新"
 msgstr ""
 
+msgid "规则版本"
+msgstr ""
+
 msgid "规则版本与个人覆盖"
 msgstr ""
 
 msgid "规则版本与执行计划"
+msgstr ""
+
+msgid "规则版本与运行计划"
 msgstr ""
 
 msgid "规则版本或查询条件已改变，请刷新后重试"
@@ -3925,8 +5377,20 @@ msgstr "Manage Rules"
 msgid "解析、缓存与候选测试"
 msgstr "Resolution, cache and resolver tests"
 
+msgid "解析与地址"
+msgstr ""
+
 msgid "解析明细"
 msgstr "Resolution details"
+
+msgid "解析明细与草稿"
+msgstr ""
+
+msgid "解析设置"
+msgstr ""
+
+msgid "计划详情"
+msgstr ""
 
 msgid "计数范围和起点取决于固件。请在固件的流量页面核对统计范围。"
 msgstr "Counting coverage and start time depend on the firmware. Check the firmware traffic page for coverage."
@@ -3935,6 +5399,18 @@ msgid "订阅内容已核对；手机是否已更新尚未检测"
 msgstr "Subscription content verified. Check the update on your phone."
 
 msgid "订阅原始规则"
+msgstr ""
+
+msgid "订阅地址"
+msgstr "Subscription URL"
+
+msgid "订阅更新和回退均保留个人调整。"
+msgstr ""
+
+msgid "订阅来源"
+msgstr ""
+
+msgid "订阅来源与更新间隔"
 msgstr ""
 
 msgid "订阅结果待核对，原链接保留。"
@@ -3946,8 +5422,17 @@ msgstr ""
 msgid "设备"
 msgstr "Devices"
 
+msgid "设备 DNS"
+msgstr ""
+
+msgid "设备 IPv4"
+msgstr "Device IPv4"
+
 msgid "设备 IPv4 不属于所选 LAN 网段。请选择接在此路由器上的设备，或核对固定 IPv4。"
 msgstr ""
+
+msgid "设备与分流"
+msgstr "Devices and Routing"
 
 msgid "设备保护待放行"
 msgstr "Waiting for protected devices to be released"
@@ -3955,11 +5440,20 @@ msgstr "Waiting for protected devices to be released"
 msgid "设备分流"
 msgstr "Device Routing"
 
+msgid "设备可单独覆盖"
+msgstr ""
+
 msgid "设备名称"
 msgstr "Device Name"
 
+msgid "设备总数"
+msgstr ""
+
 msgid "设备断网保护"
 msgstr "Device Leak Protection"
+
+msgid "设备断网保护记录"
+msgstr ""
 
 msgid "设备流量"
 msgstr ""
@@ -3970,11 +5464,32 @@ msgstr ""
 msgid "设备策略"
 msgstr "Device Policies"
 
+msgid "设备策略开关与模式"
+msgstr ""
+
 msgid "设备累计流量"
+msgstr ""
+
+msgid "设置"
+msgstr ""
+
+msgid "设置入口"
+msgstr ""
+
+msgid "设置入口  ›"
 msgstr ""
 
 msgid "设置合适的到期时间。创建后复制令牌，仅粘贴到本页私密输入框，不发聊天、不放普通备份。"
 msgstr ""
+
+msgid "设置向导"
+msgstr ""
+
+msgid "设置哪些设备走代理，以及使用哪个出口"
+msgstr ""
+
+msgid "设置已保存，状态刷新失败，请重新读取结果"
+msgstr "Settings saved. Refresh failed. Check the result again."
 
 msgid "设置已保存，等待主线路开启后由后台应用。"
 msgstr ""
@@ -3991,8 +5506,14 @@ msgstr ""
 msgid "访问受限 / 限流"
 msgstr ""
 
+msgid "诊断"
+msgstr ""
+
 msgid "试用只影响本次导出，保留原设置和订阅。在同一手机、同一网络、同一出口下分别测速，两个配置请勿同时连接。"
 msgstr "This trial affects this export only. Settings and subscriptions stay unchanged. Test each profile separately on the same phone, network and exit. Never connect both at once."
+
+msgid "该时段尚无有效采样"
+msgstr ""
 
 msgid "详情"
 msgstr "Details"
@@ -4006,6 +5527,9 @@ msgstr ""
 msgid "请从当前团队的成功页重新复制整条链接，示例不能用于注册。"
 msgstr "Copy the entire link from the current team’s success page. The example cannot be used for registration."
 
+msgid "请修正配置"
+msgstr ""
+
 msgid "请先以 IPv6 阻断模式保存接管接口，再检查 IPv6 代理条件。"
 msgstr "Save the selected interfaces with IPv6 blocked first, then check IPv6 proxy prerequisites."
 
@@ -4018,8 +5542,8 @@ msgstr ""
 msgid "请先到“总览”关闭总开关；已有连接无需重新登录。"
 msgstr ""
 
-msgid "请先到「WARP 安装与更新」核对安装状态。"
-msgstr ""
+msgid "请先到「系统维护 → 安装与更新」核对安装状态。"
+msgstr "Check installation under System Maintenance → Installation and Updates."
 
 msgid "请先单独保存组织名称，再应用协议设置。"
 msgstr "Save the organization separately before applying the protocol."
@@ -4033,6 +5557,9 @@ msgstr ""
 msgid "请先开启 imOK 并确认当前线路状态。"
 msgstr ""
 
+msgid "请先核对常驻后台版本及状态。"
+msgstr "Check the running supervisor version and status first."
+
 msgid "请先点击“同步凭据与出口”，读取此身份可用的团队出口。"
 msgstr "Choose Sync Credentials and Exits to load the team's exits for this identity."
 
@@ -4041,6 +5568,9 @@ msgstr "Test the backup first, then activate it manually"
 
 msgid "请先粘贴 Cloudflare 登录成功页的授权凭据"
 msgstr "Paste the authorization from the Cloudflare sign-in success page."
+
+msgid "请先读取当前入口设置"
+msgstr "Read the current endpoint settings first"
 
 msgid "请先读取账户下可用域名"
 msgstr ""
@@ -4072,6 +5602,9 @@ msgstr "Check that imOK is on in Overview, then wait for routing to start before
 msgid "请在总览结束登录准备，再开启 imOK。分流启动后即可检测。"
 msgstr "In Overview, end sign-in preparation and turn on imOK. You can run this test when routing starts."
 
+msgid "请在方便时重启 imOK 插件以加载新版后台。"
+msgstr "Restart the imOK plugin when convenient to load the new backend. "
+
 msgid "请填写服务器的公网 IPv6 地址，不能使用网段、端口或链路本地地址。"
 msgstr "Enter the server's public IPv6 addresses without a subnet, port or link-local address."
 
@@ -4082,6 +5615,9 @@ msgid "请复制整条链接，无需手动填写或拆出令牌。已有团队 
 msgstr "Copy the entire link without editing it. You can also paste an existing team JWT."
 
 msgid "请明确选择一个账户出口"
+msgstr ""
+
+msgid "请核对地址"
 msgstr ""
 
 msgid "请核对当前状态，再重试。"
@@ -4144,6 +5680,9 @@ msgstr "Retest the candidates to verify the selected transport."
 msgid "读取一个当前可用的出口 IPv6，不是服务器全部网卡地址；不切换线路、不保存设置，也不开启代理。"
 msgstr ""
 
+msgid "读取与测量"
+msgstr ""
+
 msgid "读取中"
 msgstr "Loading"
 
@@ -4171,10 +5710,16 @@ msgstr ""
 msgid "读取客户端最新本地候选（不切换）"
 msgstr ""
 
+msgid "读取应用结果"
+msgstr ""
+
 msgid "读取当前协议"
 msgstr "Read current protocol"
 
 msgid "读取当前设置 / 应用结果"
+msgstr ""
+
+msgid "读取状态不会提交编辑。"
 msgstr ""
 
 msgid "读取结果不是有效的公网 IPv6，未填写地址。"
@@ -4192,6 +5737,21 @@ msgstr ""
 msgid "读取账户域名并选择部署子域名。"
 msgstr ""
 
+msgid "调度方式已变化，请刷新"
+msgstr "Coordinator mode changed. Refresh to check."
+
+msgid "调整"
+msgstr ""
+
+msgid "调整 DNS"
+msgstr ""
+
+msgid "调整间隔"
+msgstr ""
+
+msgid "调整频率"
+msgstr ""
+
 msgid "账户 ID（可选，手工填写）"
 msgstr ""
 
@@ -4201,16 +5761,13 @@ msgstr "Account and Protocol"
 msgid "账户出口"
 msgstr ""
 
-msgid "账户出口、国家 / 地区与接管范围"
+msgid "账户出口与测速"
 msgstr ""
 
 msgid "账户出口列表"
 msgstr ""
 
 msgid "账户可读取"
-msgstr ""
-
-msgid "账户可选网络"
 msgstr ""
 
 msgid "账户和区域资源只选此次要部署的账户和域名。"
@@ -4243,11 +5800,26 @@ msgstr ""
 msgid "账户目录时间与刷新"
 msgstr ""
 
+msgid "账户管理"
+msgstr "Account Management"
+
+msgid "账户网络"
+msgstr ""
+
+msgid "账户默认网络"
+msgstr ""
+
 msgid "超时"
+msgstr ""
+
+msgid "跟随现有设置"
 msgstr ""
 
 msgid "跟随默认"
 msgstr "Use Default"
+
+msgid "路由器"
+msgstr ""
 
 msgid "路由器 CPU 平均 "
 msgstr ""
@@ -4264,8 +5836,8 @@ msgstr ""
 msgid "路由器已注册。上次的出口列表已过期，请重新读取出口。"
 msgstr ""
 
-msgid "路由器已注册，暂时无法读取出口。请在「账户与协议」重新检查账户。"
-msgstr ""
+msgid "路由器已注册，暂时无法读取出口。请在「家庭线路 → 主线路 → 账户管理」重新检查账户。"
+msgstr "Router registered but exits unavailable. Check your account under Home Connection → Main Connection → Account Management."
 
 msgid "路由器已注册，正在读取账户出口。"
 msgstr ""
@@ -4294,10 +5866,25 @@ msgstr ""
 msgid "转发异常："
 msgstr ""
 
+msgid "软件来源与适用范围"
+msgstr ""
+
 msgid "较长时间未收到完成确认，当前结果未知；请只读检查状态，避免反复创建。"
 msgstr ""
 
+msgid "迁移后策略确认"
+msgstr ""
+
+msgid "运行保护"
+msgstr ""
+
+msgid "运行满 6 小时后，当地时间 04:00 至 05:00 最多执行一次。"
+msgstr ""
+
 msgid "运行版本："
+msgstr ""
+
+msgid "运行状态"
 msgstr ""
 
 msgid "运行状态尚未确认"
@@ -4321,6 +5908,12 @@ msgstr ""
 msgid "近期所测网站通过"
 msgstr "Recent website checks passed"
 
+msgid "近期速率"
+msgstr ""
+
+msgid "返回"
+msgstr ""
+
 msgid "还未确认协议是否由组织管理。"
 msgstr "Protocol management status is unconfirmed."
 
@@ -4330,17 +5923,11 @@ msgstr "No Clients Yet"
 msgid "还没有设备策略。点击「添加设备」开始设置。"
 msgstr "No device policies yet. Choose Add Device to get started."
 
-msgid "这是 WARP 主线路的出口；启用下方备用线路时暂不使用此出口。按设备分流不会改变主线路出口。列表来自当前账户，已列出不代表可用，读取不会切换。"
-msgstr ""
-
 msgid "这是上次保存目标的结果；表单有未保存编辑，不能代表新目标已经创建。"
 msgstr ""
 
 msgid "这是网页地址。请返回成功页，长按或右键复制打开应用的链接。"
 msgstr "This is a page address. Return to the success page and press and hold or right-click the link to open the app, then copy it."
-
-msgid "这里是客户端读取结果；编辑项保留在右侧，不会因读取而提交。"
-msgstr ""
 
 msgid "这项已在列表底部。"
 msgstr "This candidate is last in the list."
@@ -4348,11 +5935,20 @@ msgstr "This candidate is last in the list."
 msgid "这项已在列表顶部。"
 msgstr "This candidate is first in the list."
 
+msgid "连接与生效详情"
+msgstr ""
+
+msgid "连接入口"
+msgstr ""
+
 msgid "连接入口："
 msgstr ""
 
 msgid "连接协议"
 msgstr "Connection Protocol"
+
+msgid "连接参数"
+msgstr ""
 
 msgid "连接已恢复 / 已运行"
 msgstr ""
@@ -4369,6 +5965,9 @@ msgstr ""
 msgid "连接数："
 msgstr ""
 
+msgid "连接检查"
+msgstr ""
+
 msgid "连接状态"
 msgstr "Connection Status"
 
@@ -4377,6 +5976,15 @@ msgstr ""
 
 msgid "连接详情"
 msgstr "Connection Details"
+
+msgid "连接详情  ›"
+msgstr ""
+
+msgid "连接选项"
+msgstr ""
+
+msgid "连续失败 %s 次"
+msgstr "Consecutive failures: %s"
 
 msgid "选择"
 msgstr ""
@@ -4405,6 +6013,12 @@ msgstr "Apply a team exit, then scan the code or import the downloaded profile i
 msgid "选择或编辑订阅地址，设置自动更新间隔"
 msgstr "Choose subscription URLs and the update interval"
 
+msgid "选择接管"
+msgstr ""
+
+msgid "选择文件"
+msgstr ""
+
 msgid "选择根域名后自动组成"
 msgstr ""
 
@@ -4429,10 +6043,16 @@ msgstr ""
 msgid "逐项检测结束：通过 "
 msgstr ""
 
+msgid "逐项结果"
+msgstr ""
+
 msgid "通过"
 msgstr ""
 
 msgid "避免电脑尚未关闭 Cloudflare One 时叠加隧道；关闭电脑客户端后，普通网页仍按本插件分流。"
+msgstr ""
+
+msgid "邮箱与服务授权"
 msgstr ""
 
 msgid "邮箱授权"
@@ -4468,6 +6088,9 @@ msgstr "Some website checks failed"
 msgid "部分设备待核对地址"
 msgstr "Some device addresses await verification"
 
+msgid "部署"
+msgstr ""
+
 msgid "部署、优选和独立检测"
 msgstr ""
 
@@ -4480,14 +6103,26 @@ msgstr ""
 msgid "部署就绪，待设为备用"
 msgstr ""
 
+msgid "配置与导入"
+msgstr ""
+
+msgid "配置交付"
+msgstr ""
+
 msgid "配置入口不等于实际远端观测；自定义地址未经检测。"
 msgstr ""
 
 msgid "配置名"
 msgstr ""
 
+msgid "配置备份"
+msgstr ""
+
 msgid "配置导出失败。"
 msgstr ""
+
+msgid "配置已变化，请刷新后再保存"
+msgstr "Settings changed. Refresh before saving again."
 
 msgid "配置已提交，实际应用结果未知。"
 msgstr "Configuration submitted. The applied state is unknown."
@@ -4501,13 +6136,40 @@ msgstr "Settings Applied"
 msgid "配置提交未确认。"
 msgstr "Settings submission is unconfirmed."
 
+msgid "配置断网保护"
+msgstr ""
+
 msgid "配置未保存，后续操作未执行"
+msgstr ""
+
+msgid "配置检查失败"
+msgstr "Configuration check failed"
+
+msgid "采样"
+msgstr ""
+
+msgid "采样不完整"
 msgstr ""
 
 msgid "采集已暂停或过期；以下仅为历史观测，不是当前用量。"
 msgstr ""
 
 msgid "采集开始后显示每日趋势。"
+msgstr ""
+
+msgid "重启可能短暂中断代理连接，无需重启路由器。"
+msgstr "Proxy connections may briefly drop. No router restart is needed."
+
+msgid "重建会短暂断开连接，时区未确认时暂缓定时任务。"
+msgstr ""
+
+msgid "重建线路"
+msgstr "Rebuild line"
+
+msgid "重新检查"
+msgstr ""
+
+msgid "重新测量"
 msgstr ""
 
 msgid "重新读取出口"
@@ -4522,6 +6184,15 @@ msgstr ""
 msgid "重试读取 WARP 安装状态"
 msgstr ""
 
+msgid "重连 %s 次"
+msgstr "Reconnect attempts: %s"
+
+msgid "重连命令失败"
+msgstr "Reconnect command failed"
+
+msgid "重连命令超时"
+msgstr "Reconnect command timed out"
+
 msgid "链接只保存在路由器私有文件，不进入普通配置导出。"
 msgstr ""
 
@@ -4533,6 +6204,9 @@ msgstr ""
 
 msgid "防火墙保护规则已重建"
 msgstr ""
+
+msgid "阻断"
+msgstr "Block"
 
 msgid "阻断 IPv6"
 msgstr "Block IPv6"
@@ -4549,11 +6223,29 @@ msgstr "Tunnel Status"
 msgid "需从受管设备验证"
 msgstr "Verify from a managed device"
 
+msgid "需先关闭接管。只处理个人新增和排除，替换将移除本机原有个人规则。"
+msgstr "Stop routing first. Only personal additions and exclusions are processed. Replacement removes all existing personal rules on this device."
+
+msgid "需另行核对"
+msgstr ""
+
 msgid "需在手机客户端查看"
 msgstr "Check in the phone client"
 
+msgid "需更多信息"
+msgstr "More information needed"
+
+msgid "需核对目标端口"
+msgstr "Check destination port"
+
+msgid "需结合解析后的 IPv4 判断"
+msgstr "Depends on the resolved IPv4 address"
+
 msgid "需要可公开路由的服务器 IPv6 地址。"
 msgstr "A publicly routable server IPv6 address is required."
+
+msgid "需重新测速"
+msgstr ""
 
 msgid "页面底部“保存并应用”只提交本页设置；读取、检测和清缓存不会提交编辑。"
 msgstr ""
@@ -4564,6 +6256,9 @@ msgstr ""
 msgid "预注册公钥指纹（用于结果未知时核对）"
 msgstr "Pre-registration public key fingerprint for checking uncertain results"
 
+msgid "预计路径"
+msgstr "Predicted route"
+
 msgid "首尔"
 msgstr "Seoul"
 
@@ -4571,6 +6266,12 @@ msgid "首次使用请先安装路由器的 WARP 运行环境。"
 msgstr ""
 
 msgid "首次填写；已保存时留空即可保留。"
+msgstr ""
+
+msgid "首次安装"
+msgstr "First installation"
+
+msgid "首次安装与离线包"
 msgstr ""
 
 msgid "首次安装可保留「自动优选」。WARP 启动时优先尝试宽带下发的 DNS，必要时自动尝试备用服务器。"
@@ -4651,8 +6352,17 @@ msgstr " (download limit reached)"
 msgid "（当前暂停，恢复运行后再执行）"
 msgstr ""
 
+msgid "（待确认）"
+msgstr " (pending confirmation)"
+
 msgid "（正在更新）"
 msgstr ""
+
+msgid "＋ 添加设备"
+msgstr ""
+
+msgid "，完成后将自动刷新。"
+msgstr ". This page will refresh when the task finishes."
 
 msgid "，排除 "
 msgstr ""

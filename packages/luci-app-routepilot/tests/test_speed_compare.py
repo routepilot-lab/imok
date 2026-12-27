@@ -40,7 +40,8 @@ class SpeedComparisonTests(unittest.TestCase):
         self.cfg = dict(main=dict(exit=self.saved, apply_nonce="one", enabled="1"), policies=[])
         self.targets = [str(uuid.uuid4()) for _ in range(6)]
         self.service = SimpleNamespace(
-            compiled={"vnet": self.saved},
+            compiled={"vnet": self.saved, "exit":"usa", "dns":{"generation":"g"}},
+            runtime_id="one", table_epoch="epoch", backend="masque", exit_ip="1.1.1.1",
             update_job=None,
             suspend_capture=Mock(return_value=True),
             plane=Mock(),
@@ -57,7 +58,7 @@ class SpeedComparisonTests(unittest.TestCase):
             patch.object(
                 comparison.speed_test,
                 "status",
-                return_value=dict(backend="masque", applied_nonce="one", protocol_managed=managed),
+                return_value=dict(backend="masque", table_epoch="epoch", applied_nonce="one", protocol_managed=managed, runtime_id=self.service.runtime_id, exit_ip=self.service.exit_ip, exit="usa", generation="g"),
             ),
             patch("mplane.cli") as cli,
         ):

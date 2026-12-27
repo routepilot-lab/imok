@@ -23,20 +23,20 @@ class RecoveryWatchTests(unittest.TestCase):
     def test_deadline_starts_at_first_degraded_sample_and_is_not_reset_by_repeats(self):
         watch = rw.RecoveryWatch()
         watch.degraded()
-        self.clock[0] = 179
+        self.clock[0] = 59
         watch.degraded()
         self.assertFalse(watch.due())
-        self.clock[0] = 180
+        self.clock[0] = 60
         self.assertTrue(watch.due())
 
     def test_escalations_back_off_until_a_healthy_run(self):
         watch = rw.RecoveryWatch()
         limits = []
-        for _ in range(5):
+        for _ in range(6):
             watch.degraded()
             limits.append(watch.limit)
             watch.escalated()
-        self.assertEqual(limits, [180, 360, 720, 900, 900])
+        self.assertEqual(limits, [60, 120, 240, 480, 900, 900])
         watch.healthy()
         self.assertEqual(watch.limit, rw.STALL_SECONDS)
         self.assertFalse(watch.due())
@@ -48,7 +48,7 @@ class RecoveryWatchTests(unittest.TestCase):
         watch.degraded()
         watch.restarted()
         self.assertIsNone(watch.since)
-        self.assertEqual(watch.limit, 360)
+        self.assertEqual(watch.limit, 120)
 
 
 class DailyRebuildTests(unittest.TestCase):

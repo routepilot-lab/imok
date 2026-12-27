@@ -13,6 +13,8 @@ import uuid
 
 from runtime import atomic, read_config, RUN, RULES
 import speed_compare
+import config_gate
+from line_executor import Cancelled, Saving, ordinary_check
 import prepared_exit
 from masque_config import (
     EmptyChinaRules,
@@ -21,16 +23,17 @@ from masque_config import (
     compile_config,
     live_lan_networks,
     selected_lans,
+    selected_exit,
     resolve_exit,
 )
 from mplane import Plane
 from connection_events import record
-from diagnostics import AutomaticCheck
+from diagnostics import AutomaticCheck, ForwardingFailure, QualityWatch
 from egress_guard import boot_config
 from worker_backend import WorkerLineFailure, WorkerPlane, WorkerStartupFailure
 from warp_cli import UNKNOWN_WARNING, TunnelRecoveryExpired, UnknownTunnelStatus, WarpClientExited
 from warp_memory import MemoryPressureRecovery, WarpMemory
-from recovery_watch import DailyRebuild, RecoveryWatch, ScheduledRebuild
+from recovery_watch import ConnectRetry, DailyRebuild, RecoveryWatch, ScheduledRebuild
 from warp_bootstrap_dns import FIELDS as WARP_DNS_FIELDS
 
 from lan_discovery import lan_interfaces
@@ -39,6 +42,7 @@ from service import (
     CaptureUnavailable,
     FALLBACK_MESSAGE,
     UNKNOWN_STATUS_SECONDS,
+    TRANSIENT_PENDING_GRACE,
     Service,
     TunnelPending,
     guard_fallback,
@@ -47,6 +51,18 @@ from service import (
     waiting_device_message,
 )
 
+
+def running_version():
+    # Load once with the resident code. Re-reading on every poll would hide hot upgrades.
+    try:
+        path = Path(__file__).resolve().parents[2] / "share/routepilot/version.json"
+        value = json.loads(path.read_text())["package"]
+        return value if isinstance(value, str) and len(value) <= 32 else None
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
+        return None
+
+
+SUPERVISOR_VERSION = running_version()
 STOP = False
 ENTRYPOINT = Path(__file__).with_name("masque.py")
 _last_event = None
@@ -57,15 +73,23 @@ def output(state, message, devices=(), **extra):
         RUN / "status.json",
         json.dumps(
             dict(
-                state=state, message=message, devices=list(devices), time=int(time.time()), **extra
+                state=state,
+                message=message,
+                devices=list(devices),
+                time=int(time.time()),
+                supervisor_version=SUPERVISOR_VERSION,
+                **extra,
             ),
             ensure_ascii=False,
         ),
         0o644,
     )
     global _last_event
+    retry = extra.get("retry") or {}
+    # Never persist the live countdown or raw CLI text. Keep duplicate polls quiet.
+    summary = {key: retry[key] for key in ("reason", "attempts", "action") if key in retry}
     event = (state, extra.get("recovering", False), extra.get("fallback"), extra.get("runtime_id"),
-             extra.get("cause"), extra.get("initial_status"))
+             extra.get("cause"), extra.get("initial_status"), summary, extra.get("control_path"))
     if event != _last_event:
         # Only fixed public state and context; never raw errors or identity.
         record(
@@ -80,6 +104,8 @@ def output(state, message, devices=(), **extra):
                 cause=extra.get("cause"),
                 initial_status=extra.get("initial_status"),
                 warp_memory=extra.get("warp_memory"),
+                **({"retry": summary} if summary else {}),
+                **({"control_path": extra["control_path"]} if extra.get("control_path") else {}),
             ),
         )
         _last_event = event
@@ -247,7 +273,8 @@ def apply_running_configuration(cfg, service, previous):
                     break
         # Download outside the shared snapshot lock. Other sources stay on their schedule.
         vnet = "" if service.backend == "worker" else resolve_exit(cfg["main"])
-        service.plane.connect(vnet)
+        options = {"retry": getattr(service, "reconnect", None)} if service.backend == "masque" else {}
+        service.plane.connect(vnet, **options)
         update_rules(required=missing_rules, expected_nonce=cfg["main"].get("apply_nonce", ""))
     if compiled is not None:
         compiled["config_digest"] = config_digest
@@ -369,6 +396,18 @@ def publish_running(
     tunnel = {}
     if service.backend == "worker":
         message = "备用线路运行中（TCP，UDP不代理）；"
+    elif getattr(service, "transient_pending_since", None) is not None:
+        message = "WARP 短暂中断，正在等待恢复；"
+        elapsed = time.monotonic() - service.transient_pending_since
+        tunnel = dict(
+            recovering=True,
+            tunnel_status="pending",
+            retry=service.reconnect.report(
+                max(0, TRANSIENT_PENDING_GRACE - int(elapsed)),
+                service.reconnect.state or "connecting",
+                action="withdraw",
+            ),
+        )
     elif unknown_since is not None:
         elapsed = time.monotonic() - unknown_since
         message = (
@@ -389,6 +428,9 @@ def publish_running(
         "running",
         message + scope_message + "。" + guard_wait + update_message,
         service.compiled["devices"],
+        line_wait=bool(guard_wait),
+        dns_only_wait=getattr(service,"dns_only_wait",False) is True,
+        ipv6_only_wait=getattr(service,"allow_ipv4_check",False) is True,
         pending_devices=waiting,
         device_wait_message=waiting_message,
         egress_guard=service.egress_guard.state,
@@ -404,8 +446,14 @@ def publish_running(
         runtime_id=service.runtime_id,
         warp_memory=memory,
         generation=digest,
+        config_digest=service.compiled.get("config_digest", ""),
+        table_epoch=getattr(service, "table_epoch", None),
         protocol="Workers" if service.backend == "worker" else (service.plane.protocol or "WARP"),
         endpoint_generation=__import__("endpoint_control").generation(),
+        endpoint_summary=(
+            __import__("endpoint_control").summary()
+            if service.backend == "masque" and service.plane.protocol == "MASQUE" else None
+        ),
         protocol_managed=getattr(service.plane, "protocol_managed", None),
         protocol_warning=getattr(service.plane, "protocol_warning", ""),
         protocol_observed_at=getattr(service.plane, "protocol_observed_at", 0),
@@ -423,7 +471,16 @@ def publish_running(
     )
 
 
-def run():
+def retry_delay(service, errors):
+    # Leave enough time to renew protected leases.
+    if getattr(service, "unknown_since", None) is not None:
+        return 1
+    if errors > 1 and not service.egress_guard.selectors:
+        return 3 * (2 ** min(errors - 1, 3))
+    return 3
+
+
+def run(*, wait=None):
     lock = open(RUN / "masque.lock", "w")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -438,9 +495,16 @@ def run():
     signal.signal(signal.SIGINT, halt)
     from endpoint_control import Manager, stage_restored_preferences
 
+    from config_backup import recover_before_start
+    recover_before_start()
     stage_restored_preferences()
+    from line_coordinator import Coordinator
+    coord = Coordinator(RUN)
+    coord.stopping = lambda: STOP
     endpoint_manager = Manager()
+    endpoint_manager.coordinator = coord
     service = Service()
+    service.coordinator = coord
     memory = WarpMemory(RUN)
     stall = RecoveryWatch()
     daily = DailyRebuild()
@@ -448,6 +512,9 @@ def run():
     recovery_key = None
     last_applied = None
     connectivity_check = AutomaticCheck(RUN)
+    from incident import Incident
+    incident = service.incident = coord.budget = Incident(RUN)
+    quality = QualityWatch(RUN, incident)
     boot = boot_config()
     if boot["main"].get("enabled") == "1":
         service.egress_guard.configure(boot)
@@ -463,12 +530,17 @@ def run():
     last_nonce, update_message = schedule.data.get("last_nonce"), ""
     update_job_id = None
     retried_worker_nonce = None
+    waiting_writer = False
     consecutive_errors = 0
     last_error_nonce = None
     try:
+        if wait is None:
+            connectivity_check.watch(incident.wakeup)
         while not STOP:
+            incident.begin_tick()
             cfg = None
             failed_iteration = False
+            stage = "config"
             log = RUN / "client.log"
             try:
                 if log.exists() and log.stat().st_size > 2 * 1024 * 1024:
@@ -500,22 +572,35 @@ def run():
                 except Exception as error:
                     raise ConfigCheckError(error) from error
                 main = cfg["main"]
-                selected = main.get("exit", "seoul")
+                selected = selected_exit(main)
                 target = (enabled, preparing, main.get("backend"), main.get("warp_protocol"),
                           selected, main.get("vnet_" + selected), main.get("organization"))
                 if target != recovery_key:
+                    if recovery_key is not None:
+                        # A different desired line cancels this wait, not the shared action ledger.
+                        incident.capture_ready()
                     stall.healthy()
                     pending_rebuild = None
                     service.recovery_started = service.recovery_reason = service.connected_since = None
                     service.transient_pending_since = None
-                    service.recovery_connect_sent = False
+                    service.reconnect = ConnectRetry()
                     recovery_key = target
+                job = getattr(getattr(endpoint_manager, "selector", None), "job", None)
+                coord.probing = bool(job and not job[2].done())
+                coord.observe(enabled, service, stall, restoring=bool(comparison),
+                              config_id=cfg["main"].get("apply_nonce", ""))
+                incident.offline = coord.offline
+                service.reconnect.incident = incident
+                if waiting_writer:
+                    if (enabled or preparing) and config_gate.read_lease(RUN):
+                        raise Saving(config_gate.BUSY)
+                    waiting_writer = False
                 if endpoint_manager.recover_requested(service, cfg["main"]):
                     previous = None
                 if not enabled and not preparing:
                     handle_disabled(cfg, service)
                     if comparison:
-                        speed_compare.finish(comparison, restored=True)
+                        speed_compare.finish(comparison, restored=False)
                         comparison = None
                     previous = None
                 else:
@@ -527,6 +612,7 @@ def run():
                     if desired == "masque" and enabled:
                         reason = endpoint_manager.pause_reason(cfg["main"])
                         if reason:
+                            coord.record("hold")
                             if not endpoint_paused:
                                 pause_cleanup = service.stop(restore=False)
                                 endpoint_paused = True
@@ -581,10 +667,23 @@ def run():
                                 service.plane = Plane()
                                 service.plane.protocol_preference = requested
                                 previous = None
+                        service.connect_check = ordinary_check(coord, cfg["main"], read_config)
+                        service.plane.connect_check = service.connect_check
                         service.plane.organization = cfg["main"].get("organization", "")
                         service.plane.dns_preferences = {
                             key: cfg["main"][key] for key in WARP_DNS_FIELDS if key in cfg["main"]
                         }
+                    if (desired=="masque" and enabled and incident.retry_after>time.monotonic()
+                            and not comparison):
+                        if service.compiled is not None:
+                            incident.suspend(service)
+                        remaining=max(1,int(incident.retry_after-time.monotonic()+0.99))
+                        output("error","等待下一次出口核验，已保留故障保护",
+                               retry=dict(reason="apply", action="restart",seconds=remaining,
+                                          attempts=incident.retry_count),
+                               egress_guard=service.egress_guard.state)
+                        (wait or time.sleep)(min(3,remaining))
+                        continue
                     if pending_rebuild is not None and desired == "masque":
                         # Raised inside the loop so the existing protected cleanup
                         # stops the stuck client before the next start.
@@ -592,20 +691,49 @@ def run():
                         if isinstance(failure, MemoryPressureRecovery):
                             if memory.begin_pending(
                                 main.get("warp_memory_recovery", "1") != "0", service.plane
-                            ):
+                            ) and incident.action():
                                 raise failure
                         else:
-                            stall.escalated()
-                            raise failure
+                            from line_coordinator import missing_uplink
+                            if not missing_uplink() and not STOP:
+                                # The previous tick cannot authorize a rebuild of a recovered line.
+                                plane = service.plane
+                                check = getattr(plane, "probe", None)
+                                expected = getattr(service, "exit_ip", "")
+                                identity = (incident.number, id(plane), recovery_key,
+                                            service.runtime_id, getattr(service,"table_epoch",None))
+                                # Even a first connection with no prior exit needs a working WAN.
+                                online = incident.direct(identity)
+                                veto = not online
+                                if check and expected:
+                                    proof = incident.observe(("last", identity),
+                                            lambda: check(strict=True, timeout=2), final=True)
+                                    veto = not online or proof is None or proof == expected
+                                if not veto:
+                                    service.connect_check()
+                                    if incident.action():
+                                        stall.escalated()
+                                        raise failure
                     pending_rebuild = None
+                    stage = "startup"
                     if desired != "worker" or service.compiled is None:
                         service.plane.start()
                     elif not service.plane.running:
                         # Restarting before health() would hide the exit and lose the TUN route.
                         raise WorkerLineFailure("备用核心已退出")
+                    endpoint_manager.comparing = bool(comparison)
                     try:
-                        if enabled and endpoint_manager.tick(service, cfg["main"]):
+                        changed = enabled and not STOP and endpoint_manager.tick(service, cfg["main"])
+                        if changed or coord.refresh_required:
+                            if coord.refresh_required and not changed:
+                                if config_gate.read_lease(RUN):
+                                    previous = None
+                                    raise Saving(config_gate.BUSY)
+                                time.sleep(0.25)
+                            # Withdrawal outlived the request. Re-read power and
+                            # routing policy before any reconnect or re-apply.
                             previous = None
+                            continue
                     except BlockingIOError:
                         pass
                     if (
@@ -618,6 +746,7 @@ def run():
                     if not enabled:
                         last_nonce = handle_preparing(cfg, service, schedule, last_nonce)
                     else:
+                        stage = "apply"
                         previous, waiting, waiting_message, digest = apply_running_configuration(
                             cfg, service, previous
                         )
@@ -642,18 +771,68 @@ def run():
                             )
                             time.sleep(3)
                             continue
+                        stage = "health"
                         service.health()
-                        guard_wait = (
-                            "受保护设备正在等待 DNS 就绪。"
-                            if service.confirm_egress_ready() is False
-                            else ""
+                        incident.capture_ready()
+                        ready = service.confirm_egress_ready()
+                        v6_wait = ready is False and getattr(service, "ipv6_only_wait", False) is True
+                        guard_wait = "受保护设备正在等待 DNS 就绪。" if ready is False and not v6_wait else ""
+                        if getattr(service, "_dns_stale", None):
+                            guard_wait = "等待 DNS 心跳恢复。"
+                        if (service.transient_pending_since is not None
+                                or getattr(service, "unknown_since", None) is not None):
+                            guard_wait = guard_wait or "等待主线路就绪。"
+                        blocked = bool(guard_wait)
+                        if getattr(service, "dns_degraded", ()):
+                            guard_wait = guard_wait or "DNS 上游连续失败，正在分线路复查。"
+                            from service import verify_dns_path
+                            identity = (service.runtime_id, service.table_epoch)
+                            routes = service.dns_degraded
+                            if time.monotonic() >= getattr(service, "next_dns_probe", 0):
+                                spec = service.compiled.get("dns", {})
+                                route = routes[getattr(service, "dns_cursor", 0) % len(routes)]
+                                result = incident.observe(("dns", identity, route),
+                                        lambda s=spec, r=route: verify_dns_path(s, r))
+                                if result is not None:
+                                    incident.dns_checks = {k:v for k,v in incident.dns_checks.items()
+                                                           if k[0]==identity and k[1] in routes}
+                                    incident.dns_checks[(identity,route)] = bool(result)
+                                    if result:
+                                        guard_wait = guard_wait if blocked else "DNS 路径复查成功，等待统计窗口恢复。"
+                                    service.next_dns_probe = time.monotonic() + 6
+                                    service.dns_cursor = getattr(service, "dns_cursor", 0) + 1
+                        connectivity_check.observe_route()
+                        route_pending = connectivity_check.route_lost is True or connectivity_check.awaiting is True
+                        if route_pending:
+                            quality.pending = None
+                        warning = quality.tick(
+                            service, digest, cfg["main"].get("apply_nonce", ""),
+                            busy=bool(route_pending or comparison or blocked or service.update_job
+                                      or coord.probing or rejected_nonce is not None),
                         )
+                        service.quality_pending = bool(warning or quality.pending)
+                        if service.quality_pending and not comparison:
+                            warning = warning or "正在等待线路复核。"
+                        service.dns_only_wait = bool(guard_wait and not blocked and not warning)
+                        service.allow_ipv4_check = bool(v6_wait and not blocked and not warning)
+                        guard_wait = guard_wait or warning
+                        if v6_wait:
+                            guard_wait += service.ipv6_proxy_warning
+                        if not comparison and not coord.probing and not guard_wait:
+                            coord.record("healthy")
                         if comparison and not guard_wait:
+                            if service.backend == "masque" and comparison.get("executed"):
+                                service.check_capture()
+                                from service import dns_state_ready
+                                if (not service.runtime_id or not dns_state_ready(
+                                        RUN, service.runtime_id, service.table_epoch) or not service.exit_ip
+                                        or service.runtime_id == comparison.get("previous_runtime")):
+                                    raise RuntimeError("测速后原线路尚未核实")
                             speed_compare.finish(comparison, restored=True)
                             comparison = None
                         elif comparison:
                             if time.monotonic() >= comparison["restore_deadline"]:
-                                raise RuntimeError("DNS 就绪超时")
+                                raise RuntimeError("线路或 DNS 就绪超时")
                             output(
                                 "testing",
                                 "正在恢复保存的线路配置；" + guard_wait,
@@ -667,6 +846,8 @@ def run():
                             and desired == "masque"
                             and not guard_wait
                             and speed_compare.REQUEST.exists()
+                            and coord.routine(busy=bool(service.update_job) or (
+                                coord.active and coord.probing), compare=True) == "compare"
                         ):
 
                             def show_target(job, target, index, total):
@@ -693,18 +874,22 @@ def run():
                             and cfg["main"].get("warp_memory_recovery", "1") != "0"
                             and not comparison and not service.update_job and not guard_wait, sample
                         ):
-                            raise MemoryPressureRecovery()
+                            if coord.routine(busy=False, pressure=True) == "memory" and incident.action():
+                                raise MemoryPressureRecovery()
                         if daily.due(
                             desired == "masque"
                             and cfg["main"].get("warp_daily_rebuild", "1") != "0"
+                            and not (coord.active and coord.probing)
                             and not comparison and not service.update_job and not guard_wait,
                             getattr(service.plane, "client_process", None),
                         ):
-                            raise ScheduledRebuild()
+                            if coord.routine(busy=False, daily=True) == "daily" and incident.action():
+                                raise ScheduledRebuild()
                         low_memory = sample is not None and sample["available_kib"] < 96 * 1024
+                        coord.low = low_memory
                         last_nonce, update_message, update_job_id = schedule_update(
                             cfg, service, schedule, last_nonce, update_message, update_job_id,
-                            low_memory=low_memory,
+                            low_memory=low_memory or (coord.active and coord.probing),
                         )
                         publish_running(
                             cfg,
@@ -720,23 +905,47 @@ def run():
                         )
                         if rejected_nonce is None:
                             last_applied = snapshot_config(cfg)
-                        stall.healthy()
-                        if not guard_wait and not low_memory:
+                        if guard_wait and not (service.allow_ipv4_check and not service.dns_only_wait):
+                            incident.degraded()
+                            if incident.flapping():
+                                stall.degraded()
+                        elif incident.healthy():
+                            stall.healthy()
+                            if getattr(service.reconnect, "attempts", 0):
+                                service.reconnect = ConnectRetry()
+                                service.reconnect.incident = incident
+                        if (
+                            (not guard_wait or service.dns_only_wait or service.allow_ipv4_check) and not low_memory
+                            and service.transient_pending_since is None
+                        ):
                             try:
                                 connectivity_check.tick()
                             except OSError:
                                 pass  # Diagnostic startup must never withdraw a working route.
+            except Saving:
+                # Do not recompile/restart while a writer owns the commit window.
+                # Poll power every second without holding any writer or line lock.
+                waiting_writer = True
+                output("reconnecting", "正在保存设置，完成后自动重试连接", recovering=True,
+                       egress_guard=service.egress_guard.state)
+                time.sleep(1)
+                continue
+            except Cancelled:
+                # Check again on the next pass, without tearing down the client.
+                previous = None
+                time.sleep(0.25)
+                continue
             except (TunnelPending, UnknownTunnelStatus) as error:
                 sample = memory.sample(service.plane, getattr(service, "dns", None))
                 if isinstance(error, TunnelPending) and service.recovery_started is None:
                     service.recovery_started = time.monotonic()
                     service.recovery_reason = error.state
                     service.connected_since = None
-                    service.recovery_connect_sent = error.connect_sent
-                try:
-                    direct = service.suspend_capture()
-                except Exception:
-                    direct = service.stop(restore=False)["direct"]
+                    if error.connect_sent and not service.reconnect.attempts:
+                        service.reconnect.sent()
+                    if service.reconnect.state is None and error.state:
+                        service.reconnect.state = error.state.value
+                direct = incident.suspend(service)
                 previous = None
                 fallback = guard_fallback(service.egress_guard, direct)
                 unknown = isinstance(error, UnknownTunnelStatus)
@@ -754,12 +963,53 @@ def run():
                     speed_compare.finish(comparison, restored=False)
                     comparison = None
                     message += "发生在线路对比测试恢复期间；"
+                control_path = None
+                retry = None
+                if cfg["main"].get("enabled") == "1" and service.backend != "worker":
+                    # An active download can wait only until the shared recovery
+                    # deadline. Service.stop cancels it before restarting WARP.
+                    stall.degraded()
+                    incident.degraded()
+                    if coord.offline:
+                        # Pause escalation while the uplink is absent. The first
+                        # connected iteration starts a new bounded deadline.
+                        stall.restarted()
+                        coord.record("wan")
+                    else:
+                        coord.record("reconnect")
+                    if memory.should_recover(
+                        cfg["main"].get("warp_memory_recovery", "1") != "0", sample, True
+                    ):
+                        coord.record("memory")
+                        pending_rebuild = MemoryPressureRecovery()
+                    elif not coord.offline and stall.due() and coord.routine(busy=False, overdue=True) == "rebuild":
+                        pending_rebuild = TunnelRecoveryExpired(None if unknown else error.state)
+                    # A pending tunnel skips check_capture. Only repair the owned
+                    # control path after successful withdrawal, never device capture.
+                    if (
+                        direct and service.compiled is None and service.plane.owned
+                        and pending_rebuild is None
+                    ):
+                        check = service.plane.ensure_control_firewall()
+                        if check is not None:
+                            service.reconnect.control_path = (
+                                check if check in ("repaired", "failed") else None
+                            )
+                        control_path = service.reconnect.control_path
+                    reason = "status_unknown" if unknown else (
+                        service.reconnect.state or (error.state.value if error.state else "connecting")
+                    )
+                    retry = service.reconnect.report(stall.remaining(), reason)
+                    if isinstance(pending_rebuild, MemoryPressureRecovery):
+                        retry.update(action="rebuild", reason="memory_recovery", seconds=0)
                 output(
                     "error",
                     message + FALLBACK_MESSAGE[fallback],
                     fallback=fallback,
                     egress_guard=service.egress_guard.state,
                     recovering=True,
+                    control_path=control_path,
+                    retry=retry,
                     cause="status_unknown" if unknown else "tunnel_pending",
                     initial_status=error.state.value if not unknown and error.state else None,
                     warp_memory=sample,
@@ -767,21 +1017,12 @@ def run():
                     attempted_nonce=cfg["main"].get("apply_nonce", ""),
                     **tunnel,
                 )
-                if cfg["main"].get("enabled") == "1" and service.backend != "worker":
-                    # An active download can wait only until the shared recovery
-                    # deadline. Service.stop cancels it before restarting WARP.
-                    stall.degraded()
-                    if memory.should_recover(
-                        cfg["main"].get("warp_memory_recovery", "1") != "0", sample, True
-                    ):
-                        pending_rebuild = MemoryPressureRecovery()
-                    elif stall.due():
-                        pending_rebuild = TunnelRecoveryExpired(None if unknown else error.state)
             except Exception as error:
                 failure = error.original if isinstance(error, ConfigCheckError) else error
                 sample = memory.sample(service.plane, getattr(service, "dns", None))
                 cause = {TunnelRecoveryExpired: "recovery_expired", WarpClientExited: "client_exited",
                          MemoryPressureRecovery: "memory_recovery",
+                         ForwardingFailure: "forwarding_failure",
                          ScheduledRebuild: "scheduled_rebuild"}.get(type(failure))
                 main_config = cfg["main"] if cfg is not None else {}
                 worker_selected = (
@@ -824,8 +1065,18 @@ def run():
                     except Exception:
                         pass
                 if not direct:
-                    direct = service.stop(restore=False)["direct"]
-                    stall.restarted()
+                    # Automatic MASQUE failures must share the same ledger as
+                    # scheduled rebuilds and trial switches. Always withdraw unsafe
+                    # forwarding, even when another restart cannot be authorized.
+                    auto = (main_config.get("enabled") == "1" and not worker_selected
+                            and service.backend == "masque")
+                    if auto:
+                        direct, restarted=incident.recover(service,stage,failure)
+                    else:
+                        direct=service.stop(restore=False)["direct"]
+                        restarted=True
+                    if restarted:
+                        stall.restarted()
                 previous = None
                 # Known validation messages contain no credential values.
                 message = (
@@ -842,10 +1093,23 @@ def run():
                 scope = main_config.get("scope", "devices")
                 target = "所选局域网" if scope == "lan" else "所选设备"
                 fallback = guard_fallback(service.egress_guard, direct)
+                failed_iteration = True
+                if nonce != last_error_nonce:
+                    consecutive_errors = 1
+                    last_error_nonce = nonce
+                else:
+                    consecutive_errors += 1
+                retry = None
+                if main_config.get("enabled") == "1" and not worker_selected:
+                    retry = dict(
+                        reason=cause or stage, attempts=consecutive_errors, action="restart",
+                        seconds=max(retry_delay(service, consecutive_errors), int(incident.retry_after-time.monotonic()+0.99)),
+                    )
                 output(
                     "error",
                     message + "；" + target + "：" + FALLBACK_MESSAGE[fallback],
                     cause=cause,
+                    retry=retry,
                     initial_status=(failure.state.value
                                     if isinstance(failure, TunnelRecoveryExpired) and failure.state else None),
                     warp_memory=sample,
@@ -854,26 +1118,16 @@ def run():
                     scope=scope,
                     attempted_nonce=main_config.get("apply_nonce", ""),
                 )
-                failed_iteration = True
-                if nonce != last_error_nonce:
-                    consecutive_errors = 1
-                    last_error_nonce = nonce
-                else:
-                    consecutive_errors = min(consecutive_errors + 1, 8)
             if not failed_iteration:
                 consecutive_errors = 0
                 last_error_nonce = None
-            # A short wait leaves time for status, strict probe, and the next lease renewal.
-            if getattr(service, "unknown_since", None) is not None:
-                delay = 1
-            elif failed_iteration and not service.egress_guard.selectors and consecutive_errors > 1:
-                delay = min(24, 3 * (2 ** min(consecutive_errors - 1, 3)))
-            else:
-                delay = 3
-            time.sleep(delay)
+            pause=time.sleep if failed_iteration else incident.wait
+            (wait or pause)(retry_delay(service, consecutive_errors))
     finally:
         if comparison:
             speed_compare.finish(comparison, restored=False)
+        connectivity_check.close()
+        incident.workers.shutdown(wait=False, cancel_futures=True)
         stopped = service.stop(restore=STOP)
         output(
             "stopped",

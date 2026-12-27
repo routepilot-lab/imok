@@ -65,11 +65,13 @@ const cases = String.raw`
   const cancel=backup.root.find(el=>el.tag==='button'&&el.textContent==='取消导入');
   let writes=0, commits=0, finishOld;
   const file={size:256,text:async()=>JSON.stringify({format:'routepilot-masque-v3',sections:[
-    {'.name':'main','.type':'main',scope:'lan'},{'.name':'phone','.type':'policy',enabled:'1'}]})};
+    {'.name':'main','.type':'main',scope:'lan',vnet_usa:'legacy',api_token:'EXCLUDED'},{'.name':'phone','.type':'policy',enabled:'1',private_key:'EXCLUDED'}]})};
   const choose=f=>picker.attrs.change({target:{files:[f]}});
-  mockedFS.write=async()=>{writes++;};
+  let sent;
+  mockedFS.write=async(path,text)=>{writes++;sent=JSON.parse(text).payload;};
   const baseExec=mockedFS.exec.bind(mockedFS);
   mockedFS.exec=async (prog,args)=>{
+    if(args[0]==='settings-schema')return {code:0,stdout:JSON.stringify({enums:{main:{scope:['lan','devices']},policy:{}},lists:[],base_revision:'preview'})};
     if(args[0]!=='settings-import')return baseExec(prog,args);
     commits++;return {code:0,stdout:JSON.stringify({imported:true,request_id:args[1].split(':')[0]})};
   };
@@ -79,9 +81,12 @@ const cases = String.raw`
   assert.equal(submit.disabled,true);assert.equal(writes,0);
   await choose(file);assert.equal(submit.disabled,false);
   assert.match(backup.root.textContent,/设备策略 1 条，其中原启用 1 条/);
+  assert.match(backup.root.textContent,/已排除不支持的配置字段 × 2/);
   cancel.attrs.click();assert.equal(writes,0);assert.equal(commits,0);
   await choose(file);await Promise.all([submit.attrs.click(),submit.attrs.click()]);
   assert.equal(writes,1);assert.equal(commits,1);assert.equal(submit.disabled,true);
+  assert.equal(sent.sections[0].vnet_usa,'legacy');
+  assert.doesNotMatch(JSON.stringify(sent),/EXCLUDED/);
   console.log('Confirmed IPv6 degradation, close acknowledgment, stale revisions, apply recheck, DNS drafts and cancel/confirm import.');
 })().catch(error=>{console.error(error);process.exitCode=1;});
 `;

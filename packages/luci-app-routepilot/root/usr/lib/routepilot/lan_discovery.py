@@ -7,11 +7,11 @@ import re
 from runtime import command
 
 
-def lan_interfaces(include_inactive=False):
-    addresses = json.loads(command(["ip", "-j", "-4", "addr", "show"]).stdout)
+def lan_interfaces(include_inactive=False, *, timeout=30):
+    addresses = json.loads(command(["ip", "-j", "-4", "addr", "show"], timeout=timeout).stdout)
     wan = {
         v.get("dev")
-        for v in json.loads(command(["ip", "-j", "-4", "route", "show", "default"]).stdout)
+        for v in json.loads(command(["ip", "-j", "-4", "route", "show", "default"], timeout=timeout).stdout)
     }
     private = [ipaddress.ip_network(v) for v in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")]
     result = []

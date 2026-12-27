@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager, ExitStack
 from pathlib import Path
+import errno
 import socket
 import struct
 import subprocess
@@ -35,7 +36,7 @@ def serve(port, folder, latency):
         return real_runtime(spec, folder / "control.sock", folder / "state.json")
 
     def upstream(packet, policy, tcp=False):
-        time.sleep(latency)
+        time.sleep(max(latency, 0))
         ident, _, _, end = native.question(packet)
         return (
             packet[:2]
@@ -46,22 +47,119 @@ def serve(port, folder, latency):
             + bytes((192, 0, 2, ident % 256))
         )
 
-    spec = {"policies": [{"port": 12100, "mark": 0}]}
+    def fetch(packet, policy, tcp):
+        ident = native.question(packet)[0]
+        if ident < 1000:
+            time.sleep(-latency)
+            raise TimeoutError
+        marker = folder / str(ident)
+        if marker.exists():
+            raise AssertionError("warm lookup missed the cache")
+        marker.touch()
+        return upstream(packet, policy), time.monotonic(), set(), []
+
+    if latency in (-1, -2):
+        # Force a clear between the receiver's hit and the cache worker.
+        native.UDP_MAX_PENDING = 1
+        original = native.upstream
+
+        def race(packet, policy, *args, **kwargs):
+            if kwargs.get("cache_only"):
+                if latency == -1:
+                    raise ValueError("bad cache packet")
+                with policy["_cache_lock"]:
+                    policy["_cache"].clear()
+                    policy["_cache_epoch"] += 1
+            return original(packet, policy, *args, **kwargs)
+
+        native.upstream = race
+
+    def local_exchange(packet, *args):
+        # No upstream sockets in this fixture, including the nonblocking domestic lane.
+        yield from ()
+        return fetch(packet, None, False)[0], False
+
+    spec = {"policies": [{"port": 12100, "mark": 0}], "china_domains": ["probe-1001.example.com"]}
     with (
         patch.object(native.socket, "socket", LoopbackSocket),
+        patch.object(native.dns_dispatch, "exchange", local_exchange),
         patch.object(dns_runtime, "DNSRuntime", runtime),
-        patch.object(native, "upstream", upstream),
+        patch.object(native, "upstream", upstream)
+        if latency >= 0
+        else patch.object(native, "fetch_response", fetch),
+        patch.object(native, "populate_sets", lambda *args: None),
     ):
         native.run_dns(spec)
 
 
+class CacheIsolationTests(unittest.TestCase):
+    def test_failed_cache_hit_counted_once(self):
+        import json
+
+        with (
+            listener(-1, include_state=True) as (addr, state),
+            socket.socket(type=socket.SOCK_DGRAM) as sock,
+        ):
+            sock.settimeout(1)
+            for expected in (0, 2):
+                sock.sendto(query(1000), addr)
+                self.assertEqual(sock.recv(4096)[3] & 15, expected)
+            deadline = time.monotonic() + 3
+            while True:
+                stats = json.loads(state.read_text())["policies"][0]
+                if stats["errors"] or time.monotonic() > deadline:
+                    break
+                time.sleep(0.05)
+            self.assertEqual((stats["requests"], stats["errors"]), (2, 1))
+
+    def test_cleared_hit_gets_servfail_when_fallback_full(self):
+        with listener(-2) as addr, socket.socket(type=socket.SOCK_DGRAM) as sock:
+            sock.settimeout(1)
+            sock.sendto(query(1000), addr)
+            self.assertEqual(sock.recv(4096)[3] & 15, 0)
+            time.sleep(0.05)
+            sock.sendto(query(1), addr)
+            time.sleep(0.05)
+            sock.sendto(query(1000), addr)
+            packet = sock.recv(4096)
+            self.assertEqual(packet[:2], query(1000)[:2])
+            self.assertEqual(packet[3] & 15, 2)
+
+    def test_hot_and_domestic_survive_stalled_proxy(self):
+        with listener(-3.6) as addr, socket.socket(type=socket.SOCK_DGRAM) as sock:
+            sock.settimeout(1)
+
+            def check(ident):
+                sock.sendto(query(ident), addr)
+                packet = sock.recv(4096)
+                self.assertEqual(packet[:2], query(ident)[:2])
+                self.assertEqual(packet[3] & 15, 0)
+
+            check(1000)
+            for ident in range(native.UDP_WORKERS):
+                sock.sendto(query(ident), addr)
+            time.sleep(0.12)
+            check(1000)
+            check(1001)
+
+
 @contextmanager
-def listener(latency):
+def listener(latency, *, include_state=False):
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
-        with socket.socket() as guard:
-            guard.bind(("127.0.0.1", 0))
-            port = guard.getsockname()[1]
+        # The child needs the same port for TCP and UDP. TCP availability
+        # alone says nothing about concurrent UDP clients on this host.
+        for attempt in range(16):
+            with socket.socket() as guard, socket.socket(type=socket.SOCK_DGRAM) as udp:
+                guard.bind(("127.0.0.1", 0))
+                port = guard.getsockname()[1]
+                try:
+                    udp.bind(("127.0.0.1", port))
+                except OSError as exc:
+                    if exc.errno != errno.EADDRINUSE or attempt == 15:
+                        raise
+                    continue
+                break
         proc = subprocess.Popen(
             [sys.executable, "-B", __file__, "--serve", str(port), tmp, str(latency)],
             stdin=subprocess.DEVNULL,
@@ -76,7 +174,8 @@ def listener(latency):
                 if time.monotonic() > deadline:
                     raise TimeoutError("DNS fixture did not start")
                 time.sleep(0.01)
-            yield ("127.0.0.1", port)
+            address = ("127.0.0.1", port)
+            yield (address, folder / "state.json") if include_state else address
         finally:
             proc.terminate()
             try:

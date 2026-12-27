@@ -16,6 +16,25 @@ import worker_backend
 import supervisor
 
 
+class ResidentVersion(unittest.TestCase):
+    def test_resident_version_is_not_reloaded_by_status_poll(self):
+        with (
+            tempfile.TemporaryDirectory() as temp,
+            patch.object(supervisor, "RUN", Path(temp)),
+            patch.object(supervisor, "record"),
+            patch.object(supervisor, "_last_event", None),
+            patch.object(supervisor, "SUPERVISOR_VERSION", "4.0.0-6"),
+            patch.object(supervisor, "running_version", return_value="4.0.0-7") as loader,
+        ):
+            supervisor.output("running", "test")
+            status = json.loads((Path(temp) / "status.json").read_text())
+            self.assertEqual(status["supervisor_version"], "4.0.0-6")
+            loader.assert_not_called()
+        self.assertRegex(supervisor.running_version(), r"^\d+\.\d+\.\d+-\d+$")
+        with patch.object(supervisor, "__file__", "unknown"):
+            self.assertIsNone(supervisor.running_version())
+
+
 class Endpoints(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -49,7 +68,7 @@ class Endpoints(unittest.TestCase):
             exit_ip="8.8.8.8",
             backend="masque",
             compiled={"ready": True},
-            plane=SimpleNamespace(owned=True, connect=Mock(), probe=Mock(return_value="8.8.8.8")),
+            plane=SimpleNamespace(owned=True, protocol="MASQUE", connect=Mock(), probe=Mock(return_value="8.8.8.8")),
             suspend_capture=Mock(return_value=True),
             egress_guard=SimpleNamespace(selectors=()),
         )
@@ -58,11 +77,12 @@ class Endpoints(unittest.TestCase):
             patch.object(e, "capability", return_value={"supported": True}),
             patch.object(supervisor, "output"),
             patch.object(mplane, "cli", side_effect=self.cli),
-            patch.object(e, "read_config", side_effect=lambda: {"main": self.main}),
+            patch.object(e, "read_config", side_effect=lambda **kw: {"main": self.main}),
         ]:
             p.start()
             self.addCleanup(p.stop)
         self.main = {
+            "enabled": "1",
             "exit": "usa",
             "vnet_usa": "00000000-0000-0000-0000-000000000001",
             "expected_usa": "8.8.8.8",
@@ -72,6 +92,9 @@ class Endpoints(unittest.TestCase):
         if e.INPUT.exists() and not e.INPUT.is_symlink() and e.INPUT.stat().st_size <= 1024:
             try:
                 payload = json.loads(e.INPUT.read_text())
+                payload["base"] = e.preference_tag(e.settings())
+                if "hours" in payload:
+                    payload["base_hours"] = e.settings()["hours"]
                 e.INPUT.write_text(json.dumps({"request_id": "a" * 32, "payload": payload}))
             except ValueError:
                 pass
@@ -91,6 +114,18 @@ class Endpoints(unittest.TestCase):
         )
         if not e.APPLIED.exists():
             e.APPLIED.write_text("{}")
+
+    def test_confirm_preserve_keeps_existing_override_without_reconnect(self):
+        old = {"override_warp_endpoint": "162.159.197.2:443"}
+        settings = e.ROOT / "settings.json"
+        settings.write_text(json.dumps(old))
+        e.INPUT.write_text(json.dumps(dict(mode="preserve", address="", hours=12, recovery=False)))
+        self.assertTrue(self.save_input()["saved"])
+        self.assertFalse(e.Manager().tick(self.svc, self.main))
+        self.assertEqual(json.loads(e.APPLIED.read_text())["state"], "preserved")
+        self.assertEqual(json.loads(settings.read_text()), old)
+        self.assertEqual(self.calls, [])
+        self.svc.plane.connect.assert_not_called()
 
     def test_default_preserves_without_client_mutation(self):
         self.assertFalse(e.Manager().tick(self.svc, self.main))

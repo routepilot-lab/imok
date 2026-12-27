@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 import os
 import stat
 import subprocess
@@ -78,6 +79,10 @@ class ReleaseProtection(unittest.TestCase):
             "docs/CLIENT_ACCESS.md",
             "docs/HARDWARE_ACCEPTANCE.md",
             "docs/images/imok-clients.png",
+            "docs/images/imok-cover.png",
+            "docs/images/imok-endpoint.png",
+            "docs/images/imok-diagnostics.png",
+            "docs/images/imok-rules.png",
             "docs/quality/warp-maintenance-0.2.37-1.md",
         ]
         private = [
@@ -93,6 +98,15 @@ class ReleaseProtection(unittest.TestCase):
             "../README.md",
         ]
         self.assertEqual(release.public_paths(public + private), sorted(public))
+
+    def test_public_readme_screenshots_are_in_source_archive(self):
+        root = Path(__file__).resolve().parents[1]
+        readme = (root / "README.md").read_text()
+        images = set(re.findall(r"!\[[^\]]*\]\((docs/images/[^)]+)\)", readme))
+        self.assertTrue(images)
+        self.assertEqual(release.public_paths(images), sorted(images))
+        for path in images:
+            self.assertTrue((root / path).is_file(), path)
 
     def test_install_kit_is_deterministic_and_every_attachment_has_a_checksum(self):
         root = Path(self.folder.name)
@@ -494,6 +508,7 @@ exit "$FIXTURE_WARP_CODE"
         self.assertEqual(self.installed.read_bytes(), self.payload)
         self.assertEqual(self.warp_log.read_text().splitlines(), ["first-install"])
         self.assertIn("WARP 安装任务已提交", result.stdout)
+        self.assertIn("LuCI → 服务 → imOK 分流助手 → 系统维护 → 安装与更新", result.stdout)
 
     def test_warp_enqueue_failure_does_not_undo_a_confirmed_plugin_install(self):
         secret = "fixture-private-token"
@@ -513,7 +528,7 @@ exit "$FIXTURE_WARP_CODE"
                 self.assertEqual(self.installed.read_bytes(), self.payload)
                 self.assertEqual(self.warp_log.read_text().splitlines(), ["first-install"])
                 self.assertIn("WARP 后台安装任务未获确认", result.stdout)
-                self.assertIn("WARP 安装与更新", result.stdout)
+                self.assertIn("LuCI → 服务 → imOK 分流助手 → 系统维护 → 安装与更新", result.stdout)
                 self.assertNotIn(output, result.stdout)
                 self.assertNotIn(secret, result.stdout + result.stderr)
                 self.assertNotIn("\x1b", result.stdout + result.stderr)
@@ -526,7 +541,7 @@ exit "$FIXTURE_WARP_CODE"
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("WARP 安装暂未开始：" + reasons, result.stdout)
-        self.assertIn("WARP 安装与更新", result.stdout)
+        self.assertIn("LuCI → 服务 → imOK 分流助手 → 系统维护 → 安装与更新", result.stdout)
         self.assertNotIn("WARP 安装任务已提交", result.stdout)
         self.assertEqual(self.installed.read_bytes(), self.payload)
 

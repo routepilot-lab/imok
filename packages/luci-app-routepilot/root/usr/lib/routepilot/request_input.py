@@ -69,7 +69,7 @@ def reap_requests(run, now=None):
     directory = Path(run) / "requests"
     for path in directory.iterdir():
         if not re.fullmatch(
-            r"(auth-input|backup-input|cloud-input|relay-input|organization-input|rules-input|client-input|runtime-input|speed-compare-input|warp-dns-input)-[a-f0-9]{32}\.json",
+            r"(auth-input|backup-input|cloud-input|relay-input|organization-input|settings-input|rules-input|client-input|runtime-input|speed-compare-input|warp-dns-input)-[a-f0-9]{32}\.json",
             path.name,
         ):
             continue

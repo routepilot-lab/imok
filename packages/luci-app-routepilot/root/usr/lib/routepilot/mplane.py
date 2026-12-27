@@ -86,6 +86,45 @@ def fw4_remove(backend="masque", *, verify=False):
     return clean
 
 
+def control_nat(wan):
+    return f"""table inet routepilot_control {{
+ chain namespace_nat {{ type nat hook postrouting priority 99; policy accept;
+  ip saddr 10.254.239.2 oifname "{wan}" masquerade
+ }}
+}}
+"""
+
+
+def control_repairs(wan, listing, table):
+    """Repair only imOK's control path in one transaction, preserving device rules."""
+    changes = []
+    if table is None:
+        # Refuse to append to an existing table if its read failed or raced a reload.
+        changes.extend(["create table inet routepilot_control", control_nat(wan)])
+    elif not re.match(r"^table inet routepilot_control\s*\{", table.strip()) or any(
+        name != "namespace_nat" for name in re.findall(r"\bchain\s+(\S+)", table)
+    ):
+        raise ValueError("未确认专用出网表归属")
+    elif not all(item in table for item in (
+        "chain namespace_nat", "hook postrouting",
+        f'ip saddr 10.254.239.2 oifname "{wan}" masquerade',
+    )):
+        changes.extend(["delete table inet routepilot_control", control_nat(wan)])
+    for rule in fw4_rule_text([], wan, HOST, True).splitlines():
+        body = rule.removeprefix("insert rule inet fw4 forward ")
+        tag = body[body.index('comment "'):]
+        rows = [line.strip() for line in listing.splitlines() if tag in line]
+        if len(rows) == 1 and rows[0].split(" # handle")[0].replace(", ", ",") == body:
+            continue
+        for row in rows:
+            handle = re.search(r"# handle ([0-9]+)$", row)
+            if not handle:
+                raise ValueError("无法核验控制规则编号")
+            changes.append("delete rule inet fw4 forward handle " + handle[1])
+        changes.append(rule)
+    return "\n".join(changes) + "\n" if changes else ""
+
+
 def fw4_install(devices, proxy="rp-host", control=True):
     if proxy not in ("rp-host", "rp-backup"):
         raise ValueError("专用接口无效")
@@ -341,15 +380,7 @@ class Plane:
             net(["sysctl", "-w", "net.ipv4.ip_forward=1"])
             net(["sysctl", "-w", "net.ipv4.conf.all.rp_filter=0"])
             net(["sysctl", "-w", "net.ipv4.conf.rp-client.rp_filter=0"])
-            command(
-                ["nft", "-f", "-"],
-                data="""table inet routepilot_control {
- chain namespace_nat { type nat hook postrouting priority 99; policy accept;
-  ip saddr 10.254.239.2 oifname "eth1" masquerade
- }
-}
-""".replace('"eth1"', '"' + wan + '"'),
-            )
+            command(["nft", "-f", "-"], data=control_nat(wan))
             fw4_install([])
             self.control_wan = wan
             self.last_control_check = time.monotonic()
@@ -394,39 +425,33 @@ class Plane:
             return
         self.last_control_check = now
         try:
-            routes = json.loads(command(["ip", "-j", "-4", "route", "get", "1.1.1.1"]).stdout)
+            routes = json.loads(
+                command(["ip", "-j", "-4", "route", "get", "1.1.1.1"], timeout=3).stdout
+            )
+            if not isinstance(routes, list) or not routes or not isinstance(routes[0], dict):
+                return "failed"
             wan = routes[0].get("dev", "")
             if not re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", wan) or wan in (
+                "lo",
                 "rp-host",
                 "rp-backup",
                 "CloudflareWARP",
                 "warp_test",
             ):
-                return
+                return "failed"
             listing = command(
-                ["nft", "-a", "list", "chain", "inet", "fw4", "forward"], check=False
+                ["nft", "-a", "list", "chain", "inet", "fw4", "forward"], timeout=3
             ).stdout
-            has_table = (
-                command(["nft", "list", "table", "inet", "routepilot_control"], check=False).returncode
-                == 0
+            current = command(
+                ["nft", "list", "table", "inet", "routepilot_control"], check=False, timeout=3
             )
-            if wan != self.control_wan or not has_table:
-                prefix = "delete table inet routepilot_control\n" if has_table else ""
-                command(
-                    ["nft", "-f", "-"],
-                    data=prefix
-                    + """table inet routepilot_control {
- chain namespace_nat { type nat hook postrouting priority 99; policy accept;
-  ip saddr 10.254.239.2 oifname "eth1" masquerade
- }
-}
-""".replace('"eth1"', '"' + wan + '"'),
-                )
-                self.control_wan = wan
-            if "routepilot-control-out" not in listing or f'oifname "{wan}"' not in listing:
-                fw4_install([])
-        except (OSError, RuntimeError, ValueError, IndexError, subprocess.TimeoutExpired):
-            pass
+            changes = control_repairs(wan, listing, current.stdout if not current.returncode else None)
+            if changes:
+                command(["nft", "-f", "-"], data=changes, timeout=3)
+            self.control_wan = wan
+            return "repaired" if changes else "ok"
+        except (OSError, RuntimeError, ValueError, IndexError, KeyError, TypeError, subprocess.TimeoutExpired):
+            return "failed"
 
     def tunnel_colo(self, runtime_id, connected_since):
         session = (runtime_id, connected_since)
@@ -472,7 +497,7 @@ class Plane:
         except (OSError, ValueError):
             pass  # Older kernels may not provide pidfd_getfd; keep the tunnel usable.
 
-    def connect(self, vnet, *, deadline=None, checkpoint=None, keep_selection=False):
+    def connect(self, vnet, *, deadline=None, checkpoint=None, keep_selection=False, retry=None):
         def bounded_timeout(default):
             if checkpoint:
                 checkpoint()
@@ -484,9 +509,34 @@ class Plane:
             return min(default, remaining)
 
         def tunnel_cli(*args, **options):
-            if deadline is not None:
-                options["timeout"] = bounded_timeout(options.get("timeout", 5))
-            return cli(*args, **options)
+            def invoke():
+                if deadline is not None:
+                    options["timeout"] = bounded_timeout(options.get("timeout", 5))
+                elif checkpoint:
+                    checkpoint()
+                return cli(*args, **options)
+            if args and args[0] == "connect":
+                from line_executor import dispatch
+                check = checkpoint or getattr(self, "connect_check", None)
+                if check:
+                    options.setdefault("timeout", 5)
+                def connect_now():
+                    if deadline is not None:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise TimeoutError("线路连接测试超时")
+                        options["timeout"] = min(remaining, options.get("timeout", 5))
+                    return cli(*args, **options)
+                return dispatch(check, connect_now)
+            return invoke()
+
+        def request_connect():
+            if retry is None:
+                # Endpoint transactions and one-off comparisons own their deadlines.
+                tunnel_cli("connect")
+            elif not retry.disconnected(tunnel_cli):
+                retry.state = TunnelStatus.DISCONNECTED.value
+                raise TunnelPending(TunnelStatus.DISCONNECTED, connect_sent=bool(retry.attempts))
 
         current = tunnel_cli("vnet", "--no-paginate", check=False).stdout
         selected = parse_selected_network(current)
@@ -532,7 +582,7 @@ class Plane:
             connect_sent = state is TunnelStatus.DISCONNECTED
             initial_state = None if state is TunnelStatus.CONNECTED else state
             if connect_sent:
-                tunnel_cli("connect")
+                request_connect()
             for _ in range(20):
                 state = read_status(tunnel_cli)
                 if state is TunnelStatus.CONNECTED:
@@ -541,11 +591,15 @@ class Plane:
                     raise UnknownTunnelStatus()
                 if initial_state is None:
                     initial_state = state
-                if state is TunnelStatus.DISCONNECTED and not connect_sent:
-                    tunnel_cli("connect")
+                if state is TunnelStatus.DISCONNECTED and (
+                    not connect_sent or (retry is not None and time.monotonic() >= retry.next_at)
+                ):
+                    request_connect()
                     connect_sent = True
                 time.sleep(bounded_timeout(1))
             else:
+                if retry is not None:
+                    retry.state = state.value
                 raise TunnelPending(initial_state, connect_sent=connect_sent)
             try:
                 effective = parse_settings(tunnel_cli("settings").stdout)
@@ -566,8 +620,10 @@ class Plane:
         self.sync_tunnel_resolv()
         return state
 
-    def prepare_ipv6(self):
-        if not warp_has_ipv6(net):
+    def prepare_ipv6(self, *, gated=False):
+        # Only a separately closed IPv6 guard permits local preparation
+        # before the tunnel has a usable IPv6 address. probe_ipv6 rechecks it.
+        if not gated and not warp_has_ipv6(net):
             raise RuntimeError("WARP 尚无可用 IPv6 隧道地址，IPv6 保持阻断")
         ensure_ipv6_namespace(command, net)
         self.ipv6_enabled = True
@@ -651,6 +707,9 @@ class Plane:
             else:
                 code = getattr(result, "returncode", 0)
                 if code:
+                    if strict and code == 6:
+                        from probe_budget import Deferred
+                        raise Deferred("出口核验域名解析失败，等待独立证据")
                     if code not in RETRYABLE_PROBE_CODES or attempt + 1 >= attempts:
                         raise RuntimeError("ip 检查失败；请查看本机管理员诊断")
                 else:

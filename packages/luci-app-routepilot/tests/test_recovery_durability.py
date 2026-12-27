@@ -167,6 +167,7 @@ class Durability(unittest.TestCase):
                 patch.object(m, "boot_config", return_value={"main": {}, "policies": []}),
                 patch.object(m, "STOP", False),
                 patch.object(m, "read_config", return_value=cfg),
+                patch.object(e, "read_config", return_value=cfg),
                 patch.object(m, "selected_lans", return_value=["br-lan"]),
                 patch.object(
                     m,
@@ -176,7 +177,7 @@ class Durability(unittest.TestCase):
                 patch.object(m.signal, "signal"),
                 patch.object(m.time, "sleep", side_effect=sleep),
             ):
-                m.run()
+                m.run(wait=m.time.sleep)
             self.assertEqual(count[0], 5)
             self.assertEqual(svc.plane.start.call_count, 1)
             self.assertEqual(t.calls.count(("disconnect",)), 1)
@@ -241,7 +242,7 @@ class Durability(unittest.TestCase):
         with case() as t:
             t.config(rev="old")
             e.APPLIED.unlink()
-            token = requests.put(e.INPUT, "a" * 32, {"mode": "preserve", "hours": 6})
+            token = requests.put_entry(e.INPUT, "a" * 32, {"mode": "preserve", "hours": 6})
             atomic = e.atomic
             errors = []
             attempted = [False]
@@ -258,6 +259,9 @@ class Durability(unittest.TestCase):
             with patch.object(e, "atomic", side_effect=interleave):
                 self.assertTrue(e.stage_restored_preferences())
             self.assertEqual(errors, ["BlockingIOError"])
+            with self.assertRaisesRegex(ValueError, "入口设置已变化"):
+                e.save(token)
+            token = requests.put_entry(e.INPUT, "a" * 32, {"mode": "preserve", "hours": 6})
             self.assertTrue(e.save(token)["saved"])
             self.assertEqual(e.settings()["hours"], 6)
             self.assertEqual(e.settings()["revision"], "a" * 32)

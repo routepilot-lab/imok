@@ -43,7 +43,7 @@ class RecoveryGate(unittest.TestCase):
                     e.APPLIED.write_text(json.dumps(dict(state=state, revision="old")))
                     before = e.CONFIG.read_bytes()
                     history = e.APPLIED.read_bytes()
-                    token = requests.put(
+                    token = requests.put_entry(
                         e.INPUT, "a" * 32, {"mode": mode, "address": "162.159.197.2:443"}
                     )
                     with self.assertRaises(e.RecoveryBlocked) as ex:
@@ -58,7 +58,7 @@ class RecoveryGate(unittest.TestCase):
         for value in (False, "false", "true", 1, None):
             with self.subTest(value=value), case() as _t:
                 e.APPLIED.write_text(json.dumps(dict(state="failed", rollback_confirmed=value)))
-                token = requests.put(e.INPUT, "a" * 32, {"mode": "preserve"})
+                token = requests.put_entry(e.INPUT, "a" * 32, {"mode": "preserve"})
                 with self.assertRaises(e.RecoveryBlocked):
                     e.save(token)
                 self.assertFalse(e.CONFIG.exists())
@@ -73,7 +73,7 @@ class RecoveryGate(unittest.TestCase):
         ):
             with self.subTest(record=record), case() as _t:
                 e.APPLIED.write_text(json.dumps(record))
-                token = requests.put(e.INPUT, "a" * 32, {"mode": "preserve"})
+                token = requests.put_entry(e.INPUT, "a" * 32, {"mode": "preserve"})
                 self.assertTrue(e.save(token)["saved"])
                 self.assertFalse(e.RECOVERY.exists())
 
@@ -112,7 +112,7 @@ class RecoveryGate(unittest.TestCase):
     def test_active_transaction_rejects_new_requests_without_terminal_pause(self):
         with case() as t:
             e.TRANSACTION.write_text(json.dumps(transaction(t)))
-            token = requests.put(e.INPUT, "a" * 32, {"mode": "preserve"})
+            token = requests.put_entry(e.INPUT, "a" * 32, {"mode": "preserve"})
             with self.assertRaises(e.RecoveryBlocked):
                 e.save(token)
             block = e.info()["recovery_block"]
@@ -145,7 +145,7 @@ class RecoveryGate(unittest.TestCase):
                 self.assertFalse(e.Manager().tick(t.svc, t.main))
                 t.svc.suspend_capture.assert_not_called()
                 self.assertFalse(e.RECOVERY.exists())
-                token = requests.put(e.INPUT, "a" * 32, {"mode": "preserve"})
+                token = requests.put_entry(e.INPUT, "a" * 32, {"mode": "preserve"})
                 with self.assertRaises(e.RecoveryBlocked):
                     e.save(token)
                 self.assertEqual(e.APPLIED.read_text(), value)
@@ -227,7 +227,7 @@ class RecoveryGate(unittest.TestCase):
         with case() as _t:
             e.APPLIED.write_text('{"state":"unknown"}')
             before = e.APPLIED.read_bytes()
-            token = requests.put(e.INPUT, "a" * 32, {"mode": "preserve"})
+            token = requests.put_entry(e.INPUT, "a" * 32, {"mode": "preserve"})
             with e.locked(), self.assertRaises(BlockingIOError):
                 e.save(token)
             self.assertFalse(e.CONFIG.exists())

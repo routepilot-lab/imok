@@ -6,7 +6,7 @@ import math
 import subprocess
 import time
 
-from masque_config import ipv6_proxy_expected, resolve_exit
+from masque_config import selected_exit, ipv6_proxy_expected, resolve_exit
 from mplane import cli, net
 from public_errors import ControlError
 from runtime import RUN, read_config
@@ -64,7 +64,7 @@ def _saved(budget):
     if main.get("backend", "masque") != "masque" or main.get("enabled") != "1":
         raise DiscoveryError("自动读取 IPv6 仅支持当前正在使用的 WARP 主线路。")
     return dict(vnet=resolve_exit(main), nonce=main.get("apply_nonce", ""),
-                selected=main.get("exit", "seoul"), expected=ipv6_proxy_expected(main))
+                selected=selected_exit(main), expected=ipv6_proxy_expected(main))
 
 
 def _client(vnet, budget):

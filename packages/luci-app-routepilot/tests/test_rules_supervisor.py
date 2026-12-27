@@ -226,6 +226,15 @@ class SupervisorRulesTests(unittest.TestCase):
                 m.STOP = True
 
         with contextlib.ExitStack() as stack:
+            # WAN availability is checked even in shadow mode. Isolate the ip-route query
+            # from the mock used for launching maintenance processes.
+            import line_coordinator
+            import diagnostics
+            if not isinstance(diagnostics.direct_alive, Mock):
+                stack.enter_context(patch.object(diagnostics, "direct_alive", return_value=True))
+            if not isinstance(line_coordinator.command, Mock):
+                stack.enter_context(patch.object(line_coordinator, "command",
+                    return_value=SimpleNamespace(returncode=0, stdout="[{}]")))
             # Unless the test models a worker explicitly, keep downloads in the fake service.
             if not isinstance(m.subprocess.Popen, Mock):
                 job = Mock()
@@ -264,7 +273,7 @@ class SupervisorRulesTests(unittest.TestCase):
                 (e, "stage_restored_preferences", Mock()),
             ]:
                 stack.enter_context(patch.object(obj, key, value))
-            m.run()
+            m.run(wait=m.time.sleep)
 
     def use_worker(self):
         self.cfg["main"]["backend"] = self.svc.backend = "worker"
@@ -450,6 +459,99 @@ class SupervisorRulesTests(unittest.TestCase):
         self.svc.plane.start.assert_called_once()
         self.assertEqual([row["state"] for row in self.events], ["running", "error", "stopped"])
 
+    def replay_disconnect(self, result, *, confirmed=True, status=None, iterations=9):
+        """Exercise the real supervisor + Service state machine without OS commands."""
+        clock = [0]
+        svc = self.svc = routing_service.Service()
+        svc.egress_guard = Mock(selectors=(), state="off")
+        svc.ipv6_guard = Mock(active=False)
+        svc.dns = Mock()
+        svc.plane = Mock(owned=True, protocol="MASQUE", protocol_preference="auto",
+                         client_process=None, bootstrap_resolv_active=False)
+        svc.plane.ensure_control_firewall.return_value = "repaired"
+        svc.stop = Mock(return_value={"direct": True, "legacy": ""})
+        svc.withdraw = Mock(return_value=confirmed)
+        svc.apply = Mock(side_effect=lambda cfg, c: setattr(svc, "compiled", c))
+        svc.check_capture = Mock()
+        svc.confirm_egress_ready = Mock(return_value=True)
+        self.cfg["main"].update(scope="lan", lan_mode="bypass_cn")
+        self.compiled["scope"] = "lan"
+        calls = []
+
+        def cli(cmd, **options):
+            if cmd == "status":
+                state = status(clock[0]) if status else (
+                    "Connected" if not clock[0] or len(calls) == 2 else "Disconnected"
+                )
+                return SimpleNamespace(stdout="Status update: " + state, returncode=0)
+            self.assertEqual(cmd, "connect")
+            calls.append(clock[0])
+            if len(calls) == 1:
+                if isinstance(result, Exception):
+                    raise result
+                return SimpleNamespace(returncode=result)
+            return SimpleNamespace(returncode=0)
+
+        def advance(tick):
+            clock[0] = tick * 3
+
+        with (
+            patch.object(time, "monotonic", side_effect=lambda: 1000 + clock[0]),
+            patch.object(routing_service, "cli", side_effect=cli),
+        ):
+            self.run_loop(iterations, advance,
+                          lans=[dict(name="br-lan", network="192.168.50.0/24", up=True)])
+        return calls
+
+    def test_rejected_connect_retries_without_rebuilding(self):
+        self.assertEqual(self.replay_disconnect(1), [3, 15])
+        first = self.events[1]
+        self.assertNotIn("已连接", first["message"])
+        self.assertEqual(first["retry"]["reason"], "connect_failed")
+        self.assertEqual(first["retry"]["seconds"], 12)
+        self.assertEqual(self.events[5]["retry"]["attempts"], 2)
+        self.assertEqual(self.events[6]["state"], "running")
+        self.assertNotIn("retry", self.events[6])
+        self.svc.plane.ensure_control_firewall.assert_not_called()
+
+    def test_timeout_does_not_repeat_connect_while_handshake_is_pending(self):
+        def status(t):
+            if not t or t >= 27:
+                return "Connected"
+            return "Disconnected" if t in (3, 24) else "Connecting"
+
+        calls = self.replay_disconnect(subprocess.TimeoutExpired("fixture", 5),
+                                       status=status, iterations=11)
+        self.assertEqual(calls, [3, 24])
+        self.assertEqual(self.events[1]["retry"]["reason"], "connect_timeout")
+        self.assertEqual(self.events[6]["retry"]["action"], "rebuild")
+        self.assertEqual(self.events[6]["retry"]["seconds"], 60)
+        self.assertEqual(self.events[6]["control_path"], "repaired")
+        self.assertEqual(self.events[9]["state"], "running")
+        self.svc.plane.ensure_control_firewall.assert_called()
+
+    def test_continuous_handshake_only_rebuilds_after_withdrawal_deadline(self):
+        calls = self.replay_disconnect(1, status=lambda t: "Connecting" if t else "Connected",
+                                       iterations=28)
+        self.assertEqual(calls, [])
+        self.assertEqual(self.events[25]["retry"]["seconds"], 3)
+        self.assertEqual(self.events[26]["retry"]["seconds"], 0)
+        self.assertEqual(self.events[27]["cause"], "recovery_expired")
+
+    def test_unconfirmed_withdrawal_never_rewrites_control_rules(self):
+        self.replay_disconnect(1, confirmed=False,
+                               status=lambda t: "Connecting" if t else "Connected")
+        self.svc.plane.ensure_control_firewall.assert_not_called()
+        self.assertEqual(self.events[-2]["fallback"], "unknown")
+
+    def test_repeated_failure_reports_actual_backoff(self):
+        self.svc.plane.start.side_effect = RuntimeError("fixture")
+        self.run_loop(5)
+        retries = [e["retry"] for e in self.events[:-1]]
+        self.assertEqual([r["attempts"] for r in retries], [1, 2, 3, 4, 5])
+        self.assertEqual([r["seconds"] for r in retries], [3, 6, 12, 24, 24])
+        self.assertEqual({r["reason"] for r in retries}, {"startup"})
+
     def test_main_tunnel_pending_withdraws_capture_without_stopping_client(self):
         self.svc.suspend_capture = Mock(return_value=True)
         self.svc.health.side_effect = m.TunnelPending("WARP 暂时中断")
@@ -571,7 +673,7 @@ class SupervisorRulesTests(unittest.TestCase):
         self.svc.health.side_effect = self.stuck_health(4)
 
         def advance(_tick):
-            clock[0] += 60
+            clock[0] += 20
 
         with patch.object(rw, "monotonic", side_effect=lambda: clock[0]):
             self.run_loop(6, advance)
@@ -607,7 +709,7 @@ class SupervisorRulesTests(unittest.TestCase):
         self.svc.health.side_effect = health
 
         def advance(_tick):
-            clock[0] += 60
+            clock[0] += 20
 
         with patch.object(rw, "monotonic", side_effect=lambda: clock[0]):
             self.run_loop(6, advance)
@@ -1020,7 +1122,7 @@ class SupervisorRulesTests(unittest.TestCase):
         self.svc.health.side_effect = [None] + [UnknownTunnelStatus()] * 8
 
         def advance(tick):
-            clock[0] = 60 * tick
+            clock[0] = 20 * tick
 
         with patch.object(rw, "monotonic", side_effect=lambda: clock[0]), patch.object(
             m.subprocess, "Popen", return_value=job
@@ -1064,7 +1166,7 @@ class SupervisorRulesTests(unittest.TestCase):
         self.svc.tunnel_ready = real.tunnel_ready
 
         def advance(tick):
-            clock[0] = 60 * tick
+            clock[0] = 20 * tick
             if tick == 1:
                 real.recovery_started = clock[0]
             if tick == 2:
@@ -1094,7 +1196,7 @@ class SupervisorRulesTests(unittest.TestCase):
         self.svc.health.side_effect = UnknownTunnelStatus()
 
         def advance(tick):
-            clock[0] += 60
+            clock[0] += 20
             if tick == 4:
                 self.cfg["main"]["exit"] = "other"
 

@@ -1,0 +1,422 @@
+{
+  "time": 1797936139.3570051,
+  "checks": [
+    {
+      "check": "python-main",
+      "exit": 0,
+      "tests": 950,
+      "required": true,
+      "status": "passed"
+    },
+    {
+      "check": "python-server",
+      "exit": 0,
+      "tests": 5,
+      "required": true,
+      "status": "passed"
+    },
+    {
+      "check": "python-release",
+      "exit": 0,
+      "tests": 43,
+      "required": true,
+      "status": "passed"
+    },
+    {
+      "check": "assets",
+      "exit": 0,
+      "tests": null,
+      "required": true,
+      "status": "passed"
+    },
+    {
+      "check": "versions",
+      "exit": 0,
+      "tests": null,
+      "required": true,
+      "status": "passed"
+    },
+    {
+      "check": "ruff",
+      "exit": 0,
+      "tests": null,
+      "required": true,
+      "status": "passed"
+    },
+    {
+      "check": "eslint",
+      "exit": 0,
+      "tests": null,
+      "required": true,
+      "status": "passed"
+    },
+    {
+      "check": "luci-contract",
+      "exit": 0,
+      "tests": null,
+      "required": true,
+      "status": "passed"
+    },
+    {
+      "check": "test_center_scope",
+      "exit": 0,
+      "tests": null,
+      "required": true,
+      "status": "passed"
+    },
+    {
+      "check": "test_client_access",
+      "exit": 0,
+      "tests": null,
+      "required": true,
+      "status": "passed"
+    },
+    {
+      "check": "test_client_modal_native",
+      "exit": 0,
+      "tests": null,
+      "required": true,
+      "status": "passed"
+    },
+    {
+      "check": "test_client_subscription_worker",
+      "exit": 0,
+      "tests": null,
+      "required": true,
+      "status": "passed"
+    },
+    {
+      "check": "test_diagnostics_contract",
+      "exit": 0,
+      "tests": null,
+      "required": true,
+      "status": "passed"
+    },
+    {
+      "check": "test_directory_refresh",
+      "exit": 0,
+      "tests": null,
+      "required": true,
+      "status": "passed"
+    },
+    {
+      "check": "test_embedded_startup",
+      "exit": 0,
+      "tests": null,
+      "required": true,
+      "status": "passed"
+    },
+    {
+      "check": "test_exit_loading",
+      "exit": 0,
+      "tests": null,
+      "required": true,
+      "status": "passed"
+    },
+    {
+      "check": "test_feedback_render",
+      "exit": 0,
+      "tests": null,
+      "required": true,
+      "status": "passed"
+    },
+    {
+      "check": "test_feedback_ui",
+      "exit": 0,
+      "tests": null,
+      "required": true,
+      "status": "passed"
+    },
+    {
+      "check": "test_flat_settings",
+      "exit": 0,
+      "tests": null,
+      "required": true,
+      "status": "passed"
+    },
+    {
+      "check": "test_guard_save",
+      "exit": 0,
+      "tests": null,
+      "required": true,
+      "status": "passed"
+    },
+    {
+      "check": "test_ipv6_discovery_ui",
+      "exit": 0,
+      "tests": null,
+      "required": true,
+      "status": "passed"
+    },
+    {
+      "check": "test_ipv6_proxy_ui",
+      "exit": 0,
+      "tests": null,
+      "required": true,
+      "status": "passed"
+    },
+    {
+      "check": "test_ipv6_save",
+      "exit": 0,
+      "tests": null,
+      "required": true,
+      "status": "passed"
+    },
+    {
+      "check": "test_null_render",
+      "exit": 0,
+      "tests": null,
+      "required": true,
+      "status": "passed"
+    },
+    {
+      "check": "test_overview_loading",
+      "exit": 0,
+      "tests": null,
+      "required": true,
+      "status": "passed"
+    },
+    {
+      "check": "test_overview_v2",
+      "exit": 0,
+      "tests": null,
+      "required": true,
+      "status": "passed"
+    },
+    {
+      "check": "test_pages_v2",
+      "exit": 0,
+      "tests": null,
+      "required": true,
+      "status": "passed"
+    },
+    {
+      "check": "test_request_binding",
+      "exit": 0,
+      "tests": null,
+      "required": true,
+      "status": "passed"
+    },
+    {
+      "check": "test_review_flows",
+      "exit": 0,
+      "tests": null,
+      "required": true,
+      "status": "passed"
+    },
+    {
+      "check": "test_rules_sections",
+      "exit": 0,
+      "tests": null,
+      "required": true,
+      "status": "passed"
+    },
+    {
+      "check": "test_rules_ui",
+      "exit": 0,
+      "tests": null,
+      "required": true,
+      "status": "passed"
+    },
+    {
+      "check": "test_runtime_ui",
+      "exit": 0,
+      "tests": null,
+      "required": true,
+      "status": "passed"
+    },
+    {
+      "check": "test_speed_ui",
+      "exit": 0,
+      "tests": null,
+      "required": true,
+      "status": "passed"
+    },
+    {
+      "check": "test_warp_dns_ui",
+      "exit": 0,
+      "tests": null,
+      "required": true,
+      "status": "passed"
+    },
+    {
+      "check": "test_wizard",
+      "exit": 0,
+      "tests": null,
+      "required": true,
+      "status": "passed"
+    },
+    {
+      "check": "test_worker_auto_enable",
+      "exit": 0,
+      "tests": null,
+      "required": true,
+      "status": "passed"
+    },
+    {
+      "check": "test_worker_template",
+      "exit": 0,
+      "tests": null,
+      "required": true,
+      "status": "passed"
+    },
+    {
+      "check": "syntax-build-integrity",
+      "status": "passed",
+      "exit": 0
+    }
+  ],
+  "integrity": {
+    "version": "4.0.0-7",
+    "syntax_files": 104,
+    "worker_hash": true,
+    "reproducible": true,
+    "package_sha256": "a13cb575542e104f546478004a5e6cce1c14498db41e0761b2c6f91cd84981c4",
+    "package_files": 102,
+    "manifest": {
+      "./etc/config/routepilot": "8b6c36dbe086f677720180e3fcae021b72888963dda6622e304cd15d7845b1e5",
+      "./etc/init.d/routepilot": "faf8e80044bdc1d1217cc062299966750d83be9e3b4851c3cd7a2080439fd3ec",
+      "./etc/init.d/routepilot-egress-guard": "eaba1e95d99d759260fe6b45e2491a2cf89137956465797eca1f325444aa89a5",
+      "./lib/upgrade/keep.d/routepilot": "6acaeff67dff1a9072fcbd2e0075f83c8133ef64e949b2b3567d03cfde6f397c",
+      "./usr/lib/lua/luci/i18n/routepilot.en.lmo": "46f6ceca1cd79df59fa0a2c71ad5f2ba2cc93806f04d81de9138d70f0938a5cc",
+      "./usr/lib/routepilot/auth_control.py": "a9c7d38bdc5ddd25e8b0e411b62f514785c832607c90a98191ed70b8109c90e5",
+      "./usr/lib/routepilot/client_access.py": "3e3dd196441feebcadf999724cb8ed539205f98ca0a4577da8b1a04450e3936c",
+      "./usr/lib/routepilot/client_provider.py": "8b305030049d6c98a8dbf5b0af9c290f64b4ff856bfb94a75b52598d9ef0eac3",
+      "./usr/lib/routepilot/client_subscriptions.py": "1449a909b758879c872297c2c0aac22942884e2094a720f0e71de1cfa202dbb8",
+      "./usr/lib/routepilot/cloud_health.py": "b42abe4070b26fdf803b5eac70832ff18102d88d148988433da1e61c3c9c794c",
+      "./usr/lib/routepilot/cloud_worker.py": "32229e293f564572dcec891618a53f82cac1e9d8064a4912db99ed13ed1b2086",
+      "./usr/lib/routepilot/compiler.py": "028895f22431cc5c45e36505d8a01cbb63c196a588746ac7a6c53540775a1773",
+      "./usr/lib/routepilot/config_backup.py": "384a2ae23a5798f2d641b1af96e7ebadaa1bbc256d3388232ccedce8036870ac",
+      "./usr/lib/routepilot/connection_events.py": "2c5c02236263de301680b52bcefb51ce12a4265fa116aa3e90160d547de3524c",
+      "./usr/lib/routepilot/control.py": "b73ba2b545e9667ba9e3b78bef9963e79b979758df95615e47f50b3190f5c1be",
+      "./usr/lib/routepilot/diagnostics.py": "240e1504f97f09fafa651d0d4f42c2a5b99c3e8fade4642b038009f8168be13b",
+      "./usr/lib/routepilot/dns_classification.py": "c3e5c171e758f2180f582c2642053ed74d939f8f4fe7655c01882723c1e2f9fe",
+      "./usr/lib/routepilot/dns_diagnostics.py": "4963ea7ea833d490e94b1f27c5bbba4326e8385a875b1f8511523bf6a1f768da",
+      "./usr/lib/routepilot/dns_runtime.py": "565a7fa5ff24773dd7810304c3883c0b0cff2c1134074cdec974883e16399362",
+      "./usr/lib/routepilot/domain_sets.py": "e30ab0b3b2744d6ba2a129a68574b841446d928bc265e440ef3913b2f90b086e",
+      "./usr/lib/routepilot/egress_guard.py": "5b525b40bd67ae34daf03b68771561f81d37401fd309d55500db08f3a29cc78a",
+      "./usr/lib/routepilot/endpoint_auto.py": "04460b3b444657894c0b5fd032fef2e9957479f2e916449e741e0f004b95732e",
+      "./usr/lib/routepilot/endpoint_control.py": "6e19fcd51fe3a90d73f587421a65d934a4206b4467e07ad325dbbea13eafd490",
+      "./usr/lib/routepilot/endpoint_quality.py": "3f4a6b0f263b57531d713203869c4c7be22dc67faee174445ad351de405db342",
+      "./usr/lib/routepilot/exits.py": "51ce984b045070f5b328d394ed9ab42638bab57a4cb4ee4d00876ffd315c1b34",
+      "./usr/lib/routepilot/ipv6_discovery.py": "ba86e5338d638e7f01cf364742d6d1e6bce8d892ff46ec23542c88686ea72e2f",
+      "./usr/lib/routepilot/ipv6_plane.py": "8a5c894fa45e43a7f53dfcb7878960361e5450c9d06d0dbc12fc806f482f4b8d",
+      "./usr/lib/routepilot/ipv6_preflight.py": "45b42041fed0f935210fedf5e2470bbdb4dc5024078da749f4508c5abf469fdf",
+      "./usr/lib/routepilot/ipv6_route_proof.py": "2f87d0ae4af62a0fcf5d8bdbe09f9d22d2d52e79d23cfe8a50f89c8002da683b",
+      "./usr/lib/routepilot/lan_discovery.py": "e15ed980710b1f78cf9cfdefa91b2b9ed742d777bd4631cabfe6327bced5f66a",
+      "./usr/lib/routepilot/masque.py": "09d82c4fd2a8daa2beba4210c45e0eacff4c00765e3fa7597cd003916d00cc73",
+      "./usr/lib/routepilot/masque_config.py": "0ead9588f994cc31bbcad6a7a89536913faaad041063c7b9368930b430f5499f",
+      "./usr/lib/routepilot/mplane.py": "1b6b999e35c2430a4434db9f364347e96bcec52c048ab54b9ef02ffaa3202187",
+      "./usr/lib/routepilot/native.py": "87eab25ff4273144e1621c260bc305e01287f3609c1ce231d18254a59f46df26",
+      "./usr/lib/routepilot/network_reference.py": "fb3a9fe8c71441a390cc4a078222c715d8311081938e1a9f3cf2acb8d99a0b5a",
+      "./usr/lib/routepilot/prepared_exit.py": "9663e798d57dd169794eb30db1076ab09a0fa7f13735d4b11c89ee05914e88fd",
+      "./usr/lib/routepilot/public_errors.py": "bd78e845c8773cacb119d99127a1e37b5ed4893a6563dfa65295150134f793f4",
+      "./usr/lib/routepilot/receive_observer.py": "5176bacaf456cd03c0d016a7c5bdda0fd1f9ee856ca3f15c06a3d8230a6985a8",
+      "./usr/lib/routepilot/recovery_watch.py": "3850d84520ff2ba01bb5d63c6e44973e318c4d01ced2733f4cfedb1a1910edd3",
+      "./usr/lib/routepilot/relay_pool.py": "e26623d5fd63a95ec7691503f79f8a392e3d101432561316888abe145466e629",
+      "./usr/lib/routepilot/request_input.py": "aaea608d25adfd44d1cb5d9e72a7e50a85b89f0710e2ca02be3886b45a482e92",
+      "./usr/lib/routepilot/rules_catalog.py": "f8dcf92a352c2ef5b6c7a3f6a73ab4770add551cd3bdf54fe8b7b098e20b9278",
+      "./usr/lib/routepilot/rules_overrides.py": "4900b0ec778e1dd9e4d658bd7fce0237c92dd409e2e13bde230d9a614a1a7b9c",
+      "./usr/lib/routepilot/rules_schedule.py": "712b3457f61a8c0cfb9cd6ca4b185fdbe5ecc9d0312de3e208471ac93625147a",
+      "./usr/lib/routepilot/rules_sources.py": "4d17f3d42276e4a88a6edc8dc53e238727111f700b749db51bc1e027a8c1874e",
+      "./usr/lib/routepilot/rules_update.py": "2ce5af58c3b20b484812330a6d027a3725fcc6c7bccf840e7372fd3196848b71",
+      "./usr/lib/routepilot/runtime.py": "b9dac9b173eda66b6118cb9ba6f306981304e07399f720b1a2f0b9a9d60fb4c5",
+      "./usr/lib/routepilot/runtime_bootstrap.py": "3138c117d410835cdae7c49048ce5a90f5dfde0673e68dd6858be370dd8869e4",
+      "./usr/lib/routepilot/runtime_guard.py": "a17633470bf09e0ebcbae2885fe2e2a0ce9c6afcfce6653c7fed9c38d0d2d955",
+      "./usr/lib/routepilot/runtime_maintenance.py": "05da159c447683b35750577dd755ea86969d01b7b0ab0238f7b9ef8183a62ffe",
+      "./usr/lib/routepilot/service.py": "add5f92493ebd3501df50aefaac56ac17d6246d168a636ebdd2bad1cac76346c",
+      "./usr/lib/routepilot/speed_compare.py": "aa97e11978a41bd97add540b5afc71de358855711b171792c08d9bbaf368ed2e",
+      "./usr/lib/routepilot/speed_test.py": "9345afc42135346bae348dc1b22fee2782a5ee5a1c14876def80e36ea6563f64",
+      "./usr/lib/routepilot/supervisor.py": "aa4a699939008ea479051cde283ec39748490adf5d6497dd34ea6121dc15ab09",
+      "./usr/lib/routepilot/traffic_observer.py": "ed6c1f4280f1cbb5edc049cf412c9f9a4c74097f5a460be9c69c0b2d2da1c472",
+      "./usr/lib/routepilot/udp_buffers.py": "e4ca5b113ff2bc5733302715a34ac3daab6e8bd3825ec5ec9bf90a8d8cebea9b",
+      "./usr/lib/routepilot/warp_bootstrap_dns.py": "2a6f65a8504214f55a9dd6b938a6502dcf6ad27e18f6a030e8e2f501f533d74d",
+      "./usr/lib/routepilot/warp_cli.py": "2fbe77541f968ff6045bcc4dfc9128886f12c239b77213ff843947ee7fdcdbe4",
+      "./usr/lib/routepilot/warp_control.py": "b5dae66fc67ffe2eb623f221489fd93235a7bfec3ef62fc2a57f3327f1f7b42b",
+      "./usr/lib/routepilot/warp_memory.py": "3143744152e372ac2c50b95697352f0ea038eba56060af09e92cc97c34d1b7af",
+      "./usr/lib/routepilot/worker_backend.py": "44340c3bc5fee0ad1c87a02eaeab44840895a62b3814ccd66008707ae073c9b6",
+      "./usr/lib/routepilot/worker_scan.py": "ded51668fdaddee367c87a2f9437a7eb3508e88c2212f9657444143dd29dda04",
+      "./usr/libexec/routepilot": "aea1ecd6cf4a109fc80388f3aeb8fb0dd19a61f108673749522e6e363780d3b6",
+      "./usr/libexec/routepilot-backup-list": "b6bd2459434268c633fe2e6bbcdea169cf704f3a7f9d9fa751341df944f2a052",
+      "./usr/libexec/routepilot-clients": "a8bfd6c6fb858153fec7e20ad335868377bb4b9db64b98828e906f47eeee5314",
+      "./usr/libexec/routepilot-clients-list": "31e87a063f22e40b159cf29a86a1baebbab59271a2d9557a21e1e9dc42c6ac7b",
+      "./usr/libexec/routepilot-device-usage": "4caaf7786e35b68b9c00b3a9a13cefdb52748f6d0a07408e228c879c56090d95",
+      "./usr/libexec/routepilot-exits": "0c35f4d023576ea232b43ee80e7ec572691d8d979cad8b2736578edb42932020",
+      "./usr/libexec/routepilot-ipv6-discover": "d1ac24e75c64cb308273b9d5344a56a2d6774b0cfbbf2b36d0469779f0d32009",
+      "./usr/libexec/routepilot-ipv6-preflight": "656d5520bba9d7c364f5a6ad7fd73be04db93e5d2adf4e68d8372a8a5030fbe8",
+      "./usr/libexec/routepilot-observe": "104d6f8556fb983c14b74eac65d5db72bd14e8b2a0c7934ba12b475eff7de72c",
+      "./usr/libexec/routepilot-runtime": "58ef6617e7999505f1d6cbda04be19a85ae610a30320d2acec6bd24af7e236de",
+      "./usr/libexec/routepilot-runtime-first-install": "6cb2aadd3af651d02dfe6917b682068556eb8eebe7e9c0917aad379483c47c26",
+      "./usr/libexec/routepilot-runtime-status": "bf8996a8cad8ce4a7a626af95b5adfedf69323de46e5b72b1c9d6cc019637698",
+      "./usr/libexec/routepilot-traffic": "5a63d9bfc07d04ec8925b2eb700c889ed882c1f0c29f46fb32cf7cddde184052",
+      "./usr/share/luci/menu.d/luci-app-routepilot.json": "7c7dffcded8b37ac25577866d4212a025961747865d44475037ed6d7ddfb084c",
+      "./usr/share/routepilot/client-subscription/worker.mjs": "44939f99f960da2d6828585911ec5d69dd70f5a486bd48c16337f5da15a3d833",
+      "./usr/share/routepilot/clients/QR-LICENSE.txt": "3a850fa5f08101db6f40676c2786e10bd2cd5fff7b12ffdf1e0c434d4e49d90c",
+      "./usr/share/routepilot/clients/SOURCE.json": "b4c0774be03328e4e7a6257863b4e8206e93e5ef699a3ecbbe53ff2b517fb500",
+      "./usr/share/routepilot/version.json": "5a32889cfddefa4feb7461d2fc6f25cfd860d6c15c02581bc796052a3912a393",
+      "./usr/share/routepilot/workers/LICENSE-GPL-2.0": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643",
+      "./usr/share/routepilot/workers/SOURCE.json": "6c709c45c3ee81e1357705da4e4fa0f67edf9ae3bc7f357a531ddb5092337fef",
+      "./usr/share/routepilot/workers/worker.mjs": "34f5006e3f399fd5e6d7f90c95d0bd7fb597ae27a971789541076ad6dbcd2dd1",
+      "./usr/share/rpcd/acl.d/luci-app-routepilot.json": "f9d1d57e603c5d4cdc109598dec0125a493f77aa0a748554da8a0eea0235468d",
+      "./www/luci-static/resources/routepilot/clients_f7547ed20c79.js": "f7547ed20c79b47cd3be351a157044258cc0ccf1c35d4b89db601506e6a11c2a",
+      "./www/luci-static/resources/routepilot/feedback_fe4039bf0295.js": "fe4039bf02955fdd8ecf074308be9a77980e9d111d4d910cf8e537caafdfffae",
+      "./www/luci-static/resources/routepilot/page_account_fce145f88cf7.js": "fce145f88cf7886915635ef360f4b3fdf5b04f9b8a09a7b8ea1f6f892dd23755",
+      "./www/luci-static/resources/routepilot/page_backup_fcca73a01677.js": "fcca73a016774c43ff4bd948af36ec24c53b78858da5045d9e48a37ace155d30",
+      "./www/luci-static/resources/routepilot/page_devices_26ed2f074815.js": "26ed2f0748150cc495874c33ae31c23200e0db3b367e18c9151b1a486f482dfc",
+      "./www/luci-static/resources/routepilot/page_dns_d7decf363b2e.js": "d7decf363b2e79e067b23b1d800bb2638f529e1b7a57c892f58f7d8e9811c68d",
+      "./www/luci-static/resources/routepilot/page_embedded_602b83813dac.js": "602b83813dacc6ccf5fff19a35a3e8975405d9524186176ecab41fc5814cfa88",
+      "./www/luci-static/resources/routepilot/page_endpoint_987c5a5485ac.js": "987c5a5485ac7e48208b7209d90bffe2762c24ae5bc79a4cba518261f390d289",
+      "./www/luci-static/resources/routepilot/page_overview_d1296496ebfc.js": "d1296496ebfcb6b1617994063e06fbe7b713c79a0aaeab8f58600c776b143412",
+      "./www/luci-static/resources/routepilot/page_panels_bad0f1cc7a6a.js": "bad0f1cc7a6a8f0aa09d0de3751c1e3d12001616caa21e450c9b3f54427998be",
+      "./www/luci-static/resources/routepilot/page_routing_cda5fa14efbb.js": "cda5fa14efbbab06b734ca03869a575a0e3e62c3f95268272d357d529ba4b4b7",
+      "./www/luci-static/resources/routepilot/page_rules_b7b89fb94131.js": "b7b89fb94131aaee8bdc789b7e2d530e6c55456635e08bc2cfb682c175576b9a",
+      "./www/luci-static/resources/routepilot/page_shared_c34f4a30544c.js": "c34f4a30544cd1e2db8923576d429cb2e81e4d99e5d8f7da04f94e37a60ab436",
+      "./www/luci-static/resources/routepilot/page_workers_5af6b18cf735.js": "5af6b18cf735fe1a65742fe233fa5949903a5ab6e41e4a5a328ea5502e57ef64",
+      "./www/luci-static/resources/routepilot/page_workspace_eaf44635d449.js": "eaf44635d4498e00a27004ab14d5928aff5609546e8a084c92676600a43c0439",
+      "./www/luci-static/resources/routepilot/runtime_60a9b696464f.js": "60a9b696464f68252f5210643668e3006df84736d0e0d0e57e8612d6eb4bed1b",
+      "./www/luci-static/resources/routepilot/style_02778c4fdd6b.css": "02778c4fdd6bc66c7eaa006281f039675ba5449b0f12e15c12c5d8638895a4f8",
+      "./www/luci-static/resources/view/routepilot_masque_dd87b4570b21.js": "dd87b4570b21e5b1fc9e7be20f3c79942cbedcabcd65d9e719f5a11e0f4151a8"
+    }
+  },
+  "all_passed": true,
+  "all_run_passed": true,
+  "no_router_or_cloud_operations": true,
+  "version": "4.0.0-7",
+  "release": {
+    "name": "imOK 4.0 · V3 安装抽屉及升级兼容修复（v4.0.0-7）",
+    "prerelease": true
+  },
+  "hardware_tested": false,
+  "browser": {
+    "runner": "tools/ui_preview/v3-audit.cjs",
+    "backend": "synthetic loopback only",
+    "luci_dom": "local cached renderer",
+    "widths": [
+      1440,
+      768,
+      390,
+      320
+    ],
+    "themes": [
+      "light",
+      "dark"
+    ],
+    "layouts": 184,
+    "catalog": 36,
+    "passed": true,
+    "extra_cases": [
+      "offline upload and SHA focus",
+      "running install and version poll with drafts, scroll and dismissal",
+      "pending auto, manual, smart and preserve modes",
+      "TLS, TCP and QUIC labels",
+      "installed and resident versions",
+      "runtime first install and retry",
+      "offline and rollback",
+      "rule candidate review",
+      "IPv6 block/direct/proxy and save",
+      "observed endpoint",
+      "staged recovery",
+      "client revoke and deletion"
+    ]
+  }
+}

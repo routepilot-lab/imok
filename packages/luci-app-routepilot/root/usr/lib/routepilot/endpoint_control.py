@@ -11,6 +11,7 @@ import time
 import re
 from runtime import RUN, atomic, read_config
 from public_errors import ControlError
+from masque_config import expected_exit
 
 DIRECTORY = Path("/etc/routepilot")
 ROOT = Path("/opt/routepilot/runtime/var/lib/cloudflare-warp")
@@ -68,6 +69,7 @@ def validate(data):
         "address",
         "hours",
         "recovery",
+        "staged_recovery",
         "revision",
         "staged",
     }:
@@ -81,8 +83,11 @@ def validate(data):
     recovery = data.get("recovery", False)
     if not isinstance(recovery, bool):
         raise ControlError("故障恢复选项无效")
-    if recovery:
-        raise ControlError("首批暂不支持自动切换入口，请使用官方自动或手动应用")
+    intent = data.get("staged_recovery", False)
+    if not isinstance(intent, bool) or (intent and (mode != "auto" or not data.get("staged"))):
+        raise ControlError("导入的智能优选偏好无效")
+    if recovery and (mode != "auto" or data.get("staged")):
+        raise ControlError("智能优选仅用于已确认的自动入口模式")
     if (
         mode == "manual"
         and ipaddress.ip_address(
@@ -95,6 +100,7 @@ def validate(data):
         raise ControlError("入口导入状态无效")
     return dict(
         staged=data.get("staged", False),
+        staged_recovery=intent,
         mode=mode,
         address=address(data.get("address", "")) if mode == "manual" else "",
         hours=int(hours),
@@ -103,8 +109,53 @@ def validate(data):
     )
 
 
+def intent_path():
+    return CONFIG.with_name("endpoint-staged-smart.json")
+
+
 def settings():
-    return validate(read(CONFIG, {}))
+    raw = read(CONFIG, {})
+    cfg = validate(raw)
+    if (
+        cfg["staged"]
+        and cfg["mode"] == "auto"
+        and not cfg["revision"]
+        and "staged_recovery" not in raw
+    ):
+        # A draft is never an active recovery request. Also accept 4.0.0-6 inline drafts.
+        cfg["staged_recovery"] = read(intent_path()) == raw
+    return cfg
+
+
+def preference_documents(cfg):
+    """Both the journal and writer use this exact legacy-compatible shape."""
+    data = validate(cfg)
+    intent = data.pop("staged_recovery")
+    return data, data if intent else None
+
+
+def store_preferences(cfg):
+    """Keep the live settings readable by pre-4.0.0-6 supervisors during hot upgrades.
+
+    Caller holds the endpoint lock. Only a matching, inactive draft can carry
+    an opt-in hint. Never reuse a transaction ID to encode that preference.
+    """
+    data, intent = preference_documents(cfg)
+    marker = intent_path()
+    previous = read(marker)
+    try:
+        if intent:
+            durable(marker, data)
+        elif marker.exists():
+            marker.unlink()
+            sync_directory(marker.parent)
+        durable(CONFIG, data)
+    except Exception:
+        if previous is not None:
+            durable(marker, previous)
+        else:
+            marker.unlink(missing_ok=True)
+        raise
 
 
 def stage_restored_locked():
@@ -118,8 +169,8 @@ def stage_restored_locked():
         and not os.path.lexists(APPLIED)
         and not os.path.lexists(TRANSACTION)
     ):
-        cfg.update(revision="", staged=True)
-        durable(CONFIG, cfg)
+        cfg.update(revision="", staged=True, staged_recovery=cfg["recovery"], recovery=False)
+        store_preferences(cfg)
 
 
 def stage_restored_preferences():
@@ -155,17 +206,34 @@ def locked():
     return handle
 
 
+def preference_tag(cfg):
+    values = {key: value for key, value in cfg.items() if key != "hours"}
+    return hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()
+
+
 def save(request_id):
     from worker_backend import guard
     from request_input import read_request
 
     with guard(), locked():
+        from config_backup import recover_pending
+        from config_gate import writer
+
+        with writer():
+            recover_pending()
         raw = read_request(INPUT, request_id, 2048)
-        if not isinstance(raw, dict) or set(raw) - {"mode", "address", "hours", "recovery"}:
+        if not isinstance(raw, dict) or set(raw) - {"mode", "address", "hours", "recovery", "base", "base_hours"}:
             raise ControlError("入口输入字段无效")
+        current = settings()
+        if raw.pop("base", None) != preference_tag(current):
+            raise ControlError("入口设置已变化或页面过旧，请刷新后核对")
+        if "hours" in raw and raw.pop("base_hours", None) != current["hours"]:
+            raise ControlError("其他窗口已修改同步间隔，请刷新后核对")
+        raw.setdefault("hours", current["hours"])
         data = validate(raw)
         reject_new_requests()
-        if data["mode"] != "preserve":
+        # Smart mode only records intent. Capability is checked again at each trial.
+        if data["mode"] != "preserve" and not data["recovery"]:
             if not capability().get("supported"):
                 raise ControlError("当前客户端能力未确认，暂不能应用入口")
             override()
@@ -173,12 +241,17 @@ def save(request_id):
         data.update(revision=request_id, staged=False)
         if not os.path.lexists(APPLIED):
             durable(APPLIED, {})
-        durable(CONFIG, data)
+        store_preferences(data)
         return dict(
             saved=True,
             request_id=request_id,
+            preference_tag=preference_tag(data),
             settings=data,
-            message="本次入口设置已保存；主线路运行时由后台应用，可能短暂重连",
+            message="智能优选已保存，主线路运行后开始测量"
+            if data["recovery"]
+            else "已保存保留当前入口的偏好，不改动客户端地址"
+            if data["mode"] == "preserve"
+            else "本次入口设置已保存；主线路运行时由后台应用，可能短暂重连",
         )
 
 
@@ -187,14 +260,21 @@ def save_schedule(request_id):
     from request_input import read_request
 
     with guard(), locked():
+        from config_backup import recover_pending
+        from config_gate import writer
+
+        with writer():
+            recover_pending()
         raw = read_request(RUN / "endpoint-schedule-input", request_id, 1024)
-        if not isinstance(raw, dict) or set(raw) != {"hours"}:
+        if not isinstance(raw, dict) or set(raw) - {"base_hours"} != {"hours"}:
             raise ControlError("同步间隔输入无效")
         cfg = settings()
+        if raw.get("base_hours") != cfg["hours"]:
+            raise ControlError("其他窗口已修改同步间隔，请刷新后核对")
         cfg["hours"] = raw["hours"]
         cfg = validate(cfg)
         # Preserve every endpoint preference and transaction revision, including staged imports.
-        durable(CONFIG, cfg)
+        store_preferences(cfg)
         return dict(
             saved=True,
             request_id=request_id.split(":")[0],
@@ -211,6 +291,20 @@ def main_context(main):
     return dict(
         vnet=resolve_exit(main), config={k: v for k, v in main.items() if k != "lan_networks"}
     )
+
+
+def check_restore(record, main, *, final=False):
+    if record["vnet"] != main_context(main)["vnet"]:
+        raise ControlError("原事务出口与当前配置不一致")
+    expected = expected_exit(main)
+    if (expected or record.get("baseline_source") == "configured") and expected != record["baseline"]:
+        raise ControlError("当前预期出口与原事务基线不一致")
+    current = override()
+    if current not in (record["previous"], record["target"]):
+        raise ControlError("客户端入口不属于原事务，拒绝覆盖")
+    if final and current != record["previous"]:
+        raise ControlError("原入口读回不一致，未确认恢复")
+    return current
 
 
 def recovery_context(main):
@@ -241,14 +335,7 @@ def recovery_context(main):
         or preferences["revision"] != record["revision"]
     ):
         raise ControlError("历史记录或入口偏好与原事务不一致")
-    if record["vnet"] != main_context(main)["vnet"]:
-        raise ControlError("原事务出口与当前配置不一致")
-    expected = main.get("expected_" + main.get("exit", "default"), "")
-    if expected and expected != record["baseline"]:
-        raise ControlError("当前预期出口与原事务基线不一致")
-    current = override()
-    if current not in (record["previous"], record["target"]):
-        raise ControlError("客户端入口不属于原事务，拒绝覆盖")
+    current = check_restore(record, main)
     evidence = {
         name: read(path)
         for name, path in (
@@ -328,11 +415,22 @@ def save_recovery(request_id):
         )
 
 
+def source_stamp():
+    try:
+        st = (ROOT / "conf.json").lstat()
+        return [st.st_ino, st.st_mtime_ns, st.st_size]
+    except OSError:
+        return None
+
+
 def collect():
     """Read only the client's already downloaded config; never claim network fetch."""
     now = time.time()
+    stamp = source_stamp()
     try:
         conf = read(ROOT / "conf.json")
+        if stamp is None or source_stamp() != stamp:
+            raise ControlError("客户端候选更新中，稍后重试")
         if (
             not isinstance(conf, dict)
             or conf.get("tunnel_key_data", {}).get("tunnel_type") != "masque"
@@ -357,18 +455,21 @@ def collect():
         value = dict(
             entries=entries,
             collected_at=now,
-            source_mtime=(ROOT / "conf.json").stat().st_mtime,
+            source_mtime=stamp[1] / 1e9,
             source="official_client_cached_config",
             network_fetch=False,
             tested=False,
         )
-        atomic(CACHE, json.dumps(value))
+        old, _ = optional(CACHE)
+        if old.get("entries") != entries or old.get("source") != value["source"]:
+            atomic(CACHE, json.dumps(value))
         atomic(
             STATE,
             json.dumps(
                 dict(
                     state="ready",
                     checked_at=now,
+                    source_stamp=stamp,
                     message="已读取官方客户端本地候选；未主动向云端拉取，未逐项测速",
                 )
             ),
@@ -380,6 +481,7 @@ def collect():
                 dict(
                     state="error",
                     checked_at=now,
+                    source_stamp=stamp,
                     message="候选读取失败，保留最近成功列表；当前连接未改变",
                 )
             ),
@@ -424,9 +526,27 @@ def optional(path):
         return {}, True
 
 
+def summary():
+    """Expose only the observed client override, never an unconfirmed requested address."""
+    try:
+        current = override()
+        cfg = settings()
+        applied, _ = optional(APPLIED)
+        smart = bool(
+            cfg["recovery"]
+            and cfg["revision"]
+            and cfg["revision"] == applied.get("revision")
+            and applied.get("state") in ("applied", "preserved")
+            and applied.get("target") == current
+        )
+        return dict(address=current, smart=smart)
+    except Exception:
+        return None
+
+
 def generation():
     record, error = optional(APPLIED)
-    return record.get("revision", "") if not error else ""
+    return record.get("generation", record.get("revision", "")) if not error else ""
 
 
 def info():
@@ -451,6 +571,17 @@ def info():
     collection, error = optional(STATE)
     if error:
         warnings.append("候选读取状态无法读取")
+    stamp = collection.get("source_stamp")
+    if (
+        candidates
+        and collection.get("state") == "ready"
+        and isinstance(stamp, list)
+        and len(stamp) == 3
+        and isinstance(stamp[1], int)
+        and 0 < stamp[1] < 2**64
+    ):
+        candidates["collected_at"] = collection.get("checked_at")
+        candidates["source_mtime"] = stamp[1] / 1e9
     warning, _ = optional(WARNING)
     transaction = TRANSACTION.exists()
     block = classify_recovery()
@@ -473,10 +604,32 @@ def info():
     except Exception:
         offer = dict(available=False, message="当前配置无法核对，保持阻断")
     recovery_result, _ = optional(RUN / "endpoint-recover-result.json")
+    from network_reference import current as network_addresses
+    from endpoint_quality import eligible
+    from line_coordinator import status as coordination_status
+
+    guide = network_addresses()
+    try:
+        entries = candidates.get("entries", [])
+        if not isinstance(entries, list) or len(entries) > 32:
+            raise ValueError()
+        usable = eligible(dict.fromkeys(address(item) for item in entries), guide)
+    except (ControlError, ValueError, TypeError):
+        candidates, usable = {}, []
+        warnings.append("候选缓存无效，请重新读取候选")
+
+    automatic = optional(RUN / "endpoint-auto.json")[0] if cfg["recovery"] else {}
+    if automatic.get("revision") != cfg["revision"]:
+        automatic = {}
     return dict(
         settings=cfg,
+        preference_tag=preference_tag(cfg),
+        automatic=automatic,
+        coordination=coordination_status(),
+        network_reference=guide,
         configured_override=current,
         override_observed=observed,
+        eligible=usable,
         candidates=candidates,
         collection=collection,
         application=applied,
@@ -507,16 +660,17 @@ def wait_override(target, timeout=5):
         time.sleep(0.2)
 
 
-def set_override(target):
+def set_override(target, *, timeout=None, wait=True):
     from mplane import cli
 
-    cli("tunnel", "endpoint", "set", target) if target else cli("tunnel", "endpoint", "reset")
-    wait_override(target)
+    args = ("set", target) if target else ("reset",)
+    cli("tunnel", "endpoint", *args, **({"timeout": timeout} if timeout else {}))
+    if wait:
+        wait_override(target)
 
 
 def baseline(service, main):
-    selected = main.get("exit", "default")
-    expected = main.get("expected_" + selected, "")
+    expected = expected_exit(main)
     if expected:
         ip = ipaddress.IPv4Address(expected)
         if not ip.is_global:
@@ -537,9 +691,16 @@ def baseline(service, main):
     return str(observed), "fresh_probe"
 
 
-def verify_connection(service, vnet, expected):
-    service.plane.connect(vnet)
+def verify_connection(service, vnet, expected, *, checkpoint=None):
+    if checkpoint:
+        checkpoint()
+        service.plane.connect(vnet, checkpoint=checkpoint)
+        checkpoint()
+    else:
+        service.plane.connect(vnet)
     actual = str(ipaddress.IPv4Address(service.plane.probe()))
+    if checkpoint:
+        checkpoint()
     if actual != expected:
         raise ControlError("出口与切换前确认的基线不一致")
 
@@ -823,7 +984,12 @@ def pause_reason(main):
 
 class Manager:
     def __init__(self):
-        self.last_check = 0
+        from network_reference import Monitor
+
+        self.monitor = Monitor()
+        self.selector = None
+        self.comparing = False
+        self.last_check = None
         self.process_block = None
 
     def poll(self):
@@ -832,12 +998,14 @@ class Manager:
         except Exception:
             return
         now = time.monotonic()
-        if now - self.last_check >= 30:
+        if self.last_check is None or now - self.last_check >= 30:
             self.last_check = now
             state, _ = optional(STATE)
             stamp = state.get("checked_at", 0)
+            interval = 300 if state.get("state") == "error" else cfg["hours"] * 3600
+            changed = cfg["recovery"] and source_stamp() != state.get("source_stamp")
             if cfg["hours"] and (
-                not stamp or time.time() - stamp >= cfg["hours"] * 3600 or stamp > time.time()
+                changed or not stamp or time.time() - stamp >= interval or stamp > time.time()
             ):
                 try:
                     refresh()
@@ -863,7 +1031,7 @@ class Manager:
             atomic(PROCESS_BLOCK, json.dumps(value))
         except Exception:
             pass
-        record.update(state="unknown", rollback_confirmed=False, phase="unknown")
+        record.update(state="unknown", rollback_confirmed=False, connected=False, exit_verified=False, phase="unknown")
         for path in (TRANSACTION, APPLIED) if source == "transaction" else (APPLIED,):
             try:
                 durable(path, record)
@@ -917,7 +1085,7 @@ class Manager:
         if not path.exists():
             return False
         from worker_backend import guard
-        from mplane import cli
+        from line_executor import Saving
 
         with guard(), locked():
             request = None
@@ -944,7 +1112,14 @@ class Manager:
                     raise ControlError("恢复上下文已变化，未执行恢复")
                 if service.backend != "masque":
                     raise ControlError("当前不在主线路恢复环境")
+                from line_executor import check_context
+
                 before_main = main_context(main)
+
+                def checkpoint():
+                    return check_context(self, before_main)
+
+                checkpoint()
                 archive = DIRECTORY / "recovery-audit"
                 archive.mkdir(mode=0o700, exist_ok=True)
                 if archive.is_symlink():
@@ -965,31 +1140,16 @@ class Manager:
                 started = True
                 if not service.suspend_capture():
                     raise ControlError("未确认接管撤回，未恢复入口")
+                checkpoint()
                 service.plane.protocol_preference = main.get("warp_protocol", "auto")
                 service.plane.organization = main.get("organization", "")
                 service.plane.start()
+                checkpoint()
                 record.update(state="rolling_back", phase="rollback", time=time.time())
                 durable(TRANSACTION, record)
                 durable(APPLIED, record)
-                cli("disconnect")
-                set_override(record["previous"])
-                verify_connection(service, record["vnet"], record["baseline"])
-                if (
-                    main_context(read_config()["main"]) != before_main
-                    or override() != record["previous"]
-                ):
-                    raise ControlError("验证期间配置或入口发生变化")
-                record.update(
-                    state="failed",
-                    phase="rolled_back",
-                    connected=True,
-                    exit_verified=True,
-                    rollback_confirmed=True,
-                    operator_recovered=True,
-                    time=time.time(),
-                )
-                self.finish_verified(record)
-            except Exception:
+                self.restore_verified(service, record, checkpoint=checkpoint, operator=True)
+            except Exception as error:
                 if started and record is not None:
                     self.halt_recovery(record)
                     try:
@@ -1008,7 +1168,9 @@ class Manager:
                             else "",
                             state="failed",
                             time=time.time(),
-                            message="受控恢复未通过；阻断保留，请重新核对证据和网络",
+                            message=("正在保存设置，恢复已中断，阻断保留；保存完成后请重新确认恢复"
+                                     if started else "正在保存设置，未启动恢复；保存完成后请重新确认恢复")
+                            if isinstance(error, Saving) else "受控恢复未通过；阻断保留，请重新核对证据和网络",
                         )
                     ),
                 )
@@ -1036,25 +1198,53 @@ class Manager:
         clear_verified_block(record)
         self.process_block = None
 
-    def rollback(self, service, record):
+    def restore_verified(self, service, record, *, checkpoint=None, operator=False):
         from mplane import cli
+        from line_coordinator import power_lock
+
+        if checkpoint is None:
+            from line_executor import check_context
+
+            original = main_context(read_config(timeout=2)["main"])
+
+            def checkpoint():
+                return check_context(self, original)
+
+        def verify(*, final=False):
+            check_restore(record, checkpoint(), final=final)
+
+        with power_lock(RUN):
+            verify()
+            cli("disconnect", timeout=4)
+        with power_lock(RUN):
+            verify()
+            set_override(record["previous"], timeout=4, wait=False)
+        # Client convergence and network I/O must never hold up a power change.
+        wait_override(record["previous"])
+        verify_connection(
+            service, record["vnet"], record["baseline"], checkpoint=lambda: verify(final=True)
+        )
+        with power_lock(RUN):
+            verify(final=True)
+            record.update(
+                state="failed", phase="rolled_back", connected=True, exit_verified=True,
+                rollback_confirmed=True, time=time.time(),
+            )
+            if operator:
+                record["operator_recovered"] = True
+            self.finish_verified(record)
+
+    def rollback(self, service, record, *, checkpoint=None):
+        from line_executor import Cancelled
 
         check_block_owner(record)
         try:
             record.update(state="rolling_back", phase="rollback", time=time.time())
             durable(TRANSACTION, record)
             durable(APPLIED, record)
-            cli("disconnect")
-            set_override(record["previous"])
-            verify_connection(service, record["vnet"], record["baseline"])
-            record.update(
-                state="failed",
-                rollback_confirmed=True,
-                connected=True,
-                exit_verified=True,
-                phase="rolled_back",
-            )
-            self.finish_verified(record)
+            self.restore_verified(service, record, checkpoint=checkpoint)
+        except Cancelled:
+            raise
         except Exception:
             self.halt_recovery(record)
             raise ControlError(
@@ -1074,9 +1264,22 @@ class Manager:
             block = observe_recovery(main)
             if block["startup_pause"]:
                 raise RecoveryBlocked(block)
+            import config_gate
+            from line_executor import Cancelled, check_context
+
+            def defer():
+                coord = getattr(self, "coordinator", None)
+                if coord:
+                    coord.refresh_required = True
+                return False
+
+            if config_gate.read_lease(RUN):
+                return defer() if block["resume_existing"] else False
             if block["resume_existing"]:
                 record = transaction_data()
+                context = main_context(main)
                 try:
+                    check_restore(record, check_context(self, context))
                     if not service.suspend_capture():
                         raise ControlError("接管撤回未确认，未恢复入口事务")
                     output(
@@ -1089,7 +1292,11 @@ class Manager:
                         ),
                         endpoint_generation=record["revision"],
                     )
-                    self.rollback(service, record)
+                    self.rollback(service, record, checkpoint=lambda: check_context(self, context))
+                except Cancelled:
+                    # The journal remains authoritative. Reclassify it against
+                    # fresh power and VNET on the next pass, not as I/O failure.
+                    return defer()
                 except Exception:
                     if not self.process_block:
                         self.halt_recovery(record)
@@ -1117,6 +1324,57 @@ class Manager:
                 return False
             pending = bool(cfg["revision"] and cfg["revision"] != record.get("revision"))
             if not pending:
+                # Read-only reference refresh is independent of opt-in failover.
+                if (
+                    cfg["hours"]
+                    and main.get("enabled") == "1"
+                    and service.backend == "masque"
+                    and service.plane.protocol == "MASQUE"
+                    and service.compiled
+                    and getattr(service, "connected_since", None) is not None
+                    and not self.comparing
+                    and not service.update_job
+                ):
+                    try:
+                        self.monitor.tick()
+                    except Exception:
+                        pass  # Reference availability must not interrupt the data plane.
+                if not cfg["recovery"] or not cfg["revision"]:
+                    self.selector = None
+                    return False
+                try:
+                    if self.selector is None or self.selector.revision != cfg["revision"]:
+                        from endpoint_auto import Selector
+
+                        self.selector = Selector(cfg["revision"])
+                    return self.selector.tick(self, service, main, cfg, record)
+                except RecoveryBlocked:
+                    raise
+                except Exception:
+                    # Optional ranking failures must not interrupt a working tunnel.
+                    if self.process_block:
+                        raise RecoveryBlocked(self.process_block)
+                    try:
+                        if self.selector:
+                            self.selector.publish("error")
+                    except OSError:
+                        pass
+                    return False
+            if cfg["recovery"]:
+                # An explicit opt-in preserves even a working fixed address until failure.
+                try:
+                    current = override()
+                except Exception:
+                    return False
+                self.store_ack(
+                    dict(
+                        revision=cfg["revision"],
+                        state="preserved",
+                        target=current,
+                        time=time.time(),
+                    )
+                )
+                clean_warning()
                 return False
             if cfg["mode"] == "preserve":
                 self.store_ack(dict(revision=cfg["revision"], state="preserved", time=time.time()))
@@ -1164,50 +1422,6 @@ class Manager:
                 vnet=vnet,
                 time=time.time(),
             )
-            try:
-                # Directory-synced intent must exist before withdrawal or endpoint mutation.
-                durable(TRANSACTION, record)
-                durable(APPLIED, record)
-                output(
-                    "reconnecting",
-                    "正在应用入口；"
-                    + (
-                        "将暂停受保护设备的外网访问"
-                        if service.egress_guard.selectors
-                        else "将短暂撤回接管并允许宽带直连"
-                    )
-                    + "，恢复后重新验证原出口",
-                    endpoint_generation=cfg["revision"],
-                )
-                if not service.suspend_capture():
-                    raise ControlError("接管撤回未确认，未切换入口")
-            except Exception:
-                self.halt_recovery(record)
-                raise ControlError("关键入口意图无法持久保存；未切换入口，主线路暂停") from None
-            try:
-                from mplane import cli
+            from line_executor import execute
 
-                cli("disconnect")
-                set_override(target)
-                record.update(state="verifying", phase="verify")
-                durable(APPLIED, record)
-                verify_connection(service, vnet, expected)
-                record.update(
-                    state="applied",
-                    phase="done",
-                    connected=True,
-                    exit_verified=True,
-                    time=time.time(),
-                )
-            except Exception:
-                self.rollback(service, record)
-            else:
-                try:
-                    self.finish_verified(record)
-                except Exception:
-                    self.halt_recovery(record)
-                    raise ControlError(
-                        "连接已验证但持久确认未完成；主线路暂停，需人工检查"
-                    ) from None
-                clean_warning()
-            return True
+            return execute(self, service, main, record)

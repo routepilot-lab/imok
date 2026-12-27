@@ -5,6 +5,7 @@ No query names, configuration or upstream exceptions are logged.
 """
 
 import concurrent.futures
+import dns_dispatch
 import ipaddress
 import json
 import os
@@ -496,7 +497,29 @@ def remember_response(policy, key, epoch, response, received):
         policy["_cache_wire_bytes"] = wire_bytes
 
 
+def observe(policy, query, packet):
+    window = policy.get("_outcomes")
+    if window:
+        try:
+            name = question(query)[1]
+            path = dns_route(name, policy)[2]
+            window.record(path, name, packet is None or (packet[3] & 15) not in (0, 3))
+        except Exception:
+            # Optional aggregate telemetry may never strand a caller or pending group.
+            count(policy, "observation_errors")
+
+
 def fetch_response(query, policy, tcp):
+    packet = None
+    try:
+        result = exchange_reply(query, policy, tcp)
+        packet = result[0]
+        return result
+    finally:
+        observe(policy, query, packet)
+
+
+def exchange_reply(query, policy, tcp):
     ident, name, qtype, _ = question(query)
     server, mark, _ = dns_route(name, policy)
     tcp = tcp or policy.get("transport") == "tcp"
@@ -519,6 +542,11 @@ def fetch_response(query, policy, tcp):
             else:
                 sock.send(query)
                 response = sock.recv(65535)
+    return decode_reply(query, policy, response)
+
+
+def decode_reply(query, policy, response):
+    ident, name, qtype, _ = question(query)
     received = time.monotonic()
     rid, rname, rtype, _ = question(response, True)
     if (ident, name, qtype) != (rid, rname, rtype):
@@ -579,9 +607,10 @@ def refresh_response(query, policy, tcp, key, epoch, *, prefetch=False):
     return future
 
 
-def upstream(query, policy, tcp=False):
+def upstream(query, policy, tcp=False, *, cache_only=False, defer=None):
     ident, name, qtype, finish = question(query)
-    count(policy, "requests")
+    if not cache_only:
+        count(policy, "requests")
     if qtype == 28 and policy.get("block_aaaa", False):
         count(policy, "filtered_aaaa")
         return blocked_aaaa_response(query, ident, finish)
@@ -610,7 +639,7 @@ def upstream(query, policy, tcp=False):
                     return CacheResponse(
                         age_response(packet, math.ceil(time.monotonic() - hit[2])), epoch
                     )
-            if policy.get("_refresh_pool") is not None and 0 <= now - hit[0] <= STALE_GRACE:
+            if not cache_only and policy.get("_refresh_pool") is not None and 0 <= now - hit[0] <= STALE_GRACE:
                 future = refresh_response(query, policy, tcp, key, epoch)
                 if future:
                     try:
@@ -642,6 +671,11 @@ def upstream(query, policy, tcp=False):
                         return CacheResponse(stale, epoch)
                     # This is a new upstream request if the old cache was cleared.
                     epoch = policy["_cache_epoch"]
+    if cache_only:
+        return None
+    if defer:
+        defer(epoch)
+        return None
     response, received, _, _ = fetch_response(query, policy, tcp)
     if cache is not None:
         remember_response(policy, key, epoch, response, received)
@@ -737,7 +771,16 @@ def run_dns(spec):
     # seconds. Keep those sessions out of the UDP worker pool.
     udp_pool = concurrent.futures.ThreadPoolExecutor(max_workers=UDP_WORKERS)
     tcp_pool = concurrent.futures.ThreadPoolExecutor(max_workers=TCP_MAX_CONNECTIONS)
+    # No upstream I/O in the cache pool. Reserve domestic capacity even
+    # when every proxy worker is waiting for a timeout.
+    fast_pool = concurrent.futures.ThreadPoolExecutor(max_workers=2)
+    fast_slots = threading.BoundedSemaphore(64)
+    local_pool = concurrent.futures.ThreadPoolExecutor(max_workers=3)
+    domestic = dns_dispatch.Dispatcher(stop, local_pool)
+    local_slots = threading.BoundedSemaphore(96)
+    wire_lock = threading.Lock()
     udp_slots = threading.BoundedSemaphore(UDP_MAX_PENDING)
+    wire_bytes = {local_slots: 0, udp_slots: 0}
     tcp_slots = threading.BoundedSemaphore(TCP_MAX_CONNECTIONS)
 
     def halt(*_):
@@ -752,9 +795,12 @@ def run_dns(spec):
 
         def task():
             try:
-                fn(*args)
-            finally:
+                if fn(*args) is not None and slots is local_slots:
+                    return
+            except Exception:
                 slots.release()
+                raise
+            slots.release()
 
         pool.submit(task)
         return True
@@ -817,23 +863,76 @@ def run_dns(spec):
         pending = {}
         pending_lock = threading.Lock()
 
-        def resolve(key, query, queued_at):
+        def resolve(key, query, queued_at, pool, slots, fast=False):
             if stop.is_set():
                 return
             expired = time.monotonic() - queued_at >= UDP_MAX_QUEUE_AGE
+
+            def defer(epoch):
+                expected = question(query)[:3]
+                server, mark, route = dns_route(expected[1], policy)
+                if route != "domestic" or mark:
+                    raise DNSFormatError("Changed DNS path")
+                tcp = upstream_tcp if policy.get("transport") == "tcp" else None
+                def exchange():
+                    count(policy, "upstream_queries")
+                    return (yield from dns_dispatch.exchange(query, server, mark, tcp,
+                                             lambda packet: question(packet, True)[:3] == expected))
+
+                def done(result, stale):
+                    try:
+                        if not stale:
+                            observe(policy, query, result[0] if result else None)
+                        try:
+                            packet, reused = result
+                            response, received, _, _ = decode_reply(query, policy, packet)
+                            count(policy, "upstream_tcp_reused", int(reused))
+                            if "_cache" in policy:
+                                remember_response(policy, key, epoch, response, received)
+                                response = CacheResponse(response, epoch)
+                        except Exception:
+                            complete_udp(key, query, failure(query), slots, False, stale, False, True)
+                        else:
+                            complete_udp(key, query, response, slots, False, False, False, False)
+                    finally:
+                        slots.release()
+
+                domestic.submit(policy, exchange(), queued_at + UDP_MAX_QUEUE_AGE, UPSTREAM_TIMEOUT, done)
+
+            refused = False
             failed = False
             try:
-                response = failure(query) if expired else upstream(query, policy)
+                if fast and not expired:
+                    response = upstream(query, policy, cache_only=True)
+                    if response is None:
+                        # Expiry/clear after enqueue. Preserve deadline and waiters.
+                        if submit(pool, slots, resolve, key, query, queued_at, pool, slots):
+                            return
+                        refused = True
+                        response = failure(query)
+                elif slots is local_slots and not expired:
+                    response = upstream(query, policy, defer=defer)
+                    if response is None:
+                        return True  # The asynchronous delivery now owns this permit.
+                else:
+                    response = failure(query) if expired else upstream(query, policy)
             except Exception:
                 failed = True
                 response = failure(query)
+            complete_udp(key, query, response, slots, fast, expired, refused, failed)
+
+        def complete_udp(key, query, response, slots, fast, expired, refused, failed):
             with pending_lock:
                 waiters = pending.pop(key)
-            if expired:
+            with wire_lock:
+                wire_bytes[slots] -= sum(len(item[0]) for item in waiters)
+            if expired or refused:
                 count(policy, "overloaded", len(waiters))
-                count(policy, "udp_queue_expired", len(waiters))
+                count(policy, "udp_queue_full" if refused else "udp_queue_expired", len(waiters))
             else:
-                count(policy, "requests", len(waiters) - 1)
+                # Regular upstream counts its leader. The cache lane owns
+                # its whole batch here, including a failed cache decode.
+                count(policy, "requests", len(waiters) if fast else len(waiters) - 1)
                 count(policy, "coalesced", len(waiters) - 1)
                 if failed:
                     count(policy, "errors", len(waiters))
@@ -852,7 +951,7 @@ def run_dns(spec):
             except OSError:
                 return
             try:
-                ident, _, qtype, finish = question(query)
+                ident, name, qtype, finish = question(query)
             except DNSFormatError:
                 count(policy, "errors")
                 continue
@@ -867,19 +966,45 @@ def run_dns(spec):
             key = cache_key(query)
             if isinstance(key, bytes) and query[10:12] != b"\0\0":
                 key = object()
+            pool, slots = udp_pool, udp_slots
+            try:
+                if dns_route(name, policy)[2] == "domestic":
+                    pool, slots = local_pool, local_slots
+            except (ValueError, KeyError, TypeError):
+                pass  # Let the normal worker report the upstream error.
+            fast = False
+            if "_cache" in policy:
+                with policy["_cache_lock"]:
+                    hit = policy["_cache"].get(key)
+                    fast = bool(hit and time.monotonic() < hit[0])
             waiter = (query, client)
             with pending_lock:
                 waiters = pending.get(key)
-                if waiters is None:
-                    pending[key] = [waiter]
-                    if submit(udp_pool, udp_slots, resolve, key, query, time.monotonic()):
-                        continue
-                    pending.pop(key)
-                    reason = "udp_queue_full"
-                elif waiter in waiters:
+                if waiters is not None and waiter in waiters:
                     count(policy, "requests")
                     count(policy, "coalesced")
                     continue
+                over_limit = False
+                if waiters is None or len(waiters) < UDP_MAX_WAITERS:
+                    with wire_lock:
+                        limit = 1048576 if slots is local_slots else 3145728
+                        over_limit = wire_bytes[slots] + len(query) > limit
+                        if not over_limit:
+                            wire_bytes[slots] += len(query)
+                if over_limit:
+                    reason = "udp_queue_full"
+                elif waiters is None:
+                    pending[key] = [waiter]
+                    queued = time.monotonic()
+                    args = (resolve, key, query, queued, pool, slots)
+                    if fast and submit(fast_pool, fast_slots, *args, True):
+                        continue
+                    if submit(pool, slots, *args):
+                        continue
+                    pending.pop(key)
+                    with wire_lock:
+                        wire_bytes[slots] -= len(query)
+                    reason = "udp_queue_full"
                 elif len(waiters) < UDP_MAX_WAITERS:
                     waiters.append(waiter)
                     continue
@@ -966,10 +1091,11 @@ def run_dns(spec):
         while not stop.wait(0.5):
             upstream_tcp.reap()
             runtime.publish()
-            if any(not thread.is_alive() for thread in threads):
+            if not domestic.thread.is_alive() or any(not thread.is_alive() for thread in threads):
                 raise RuntimeError("DNS listener stopped")
     finally:
         stop.set()
+        domestic.thread.join()
         runtime.stop()
         if refresh_pool:
             refresh_pool.shutdown(wait=True, cancel_futures=True)
@@ -978,6 +1104,8 @@ def run_dns(spec):
             listener.close()
         for thread in threads:
             thread.join(timeout=1)
+        fast_pool.shutdown(wait=True, cancel_futures=True)
+        local_pool.shutdown(wait=True, cancel_futures=True)
         udp_pool.shutdown(wait=True, cancel_futures=True)
         # Let accepted connections run their context manager to close the socket.
         tcp_pool.shutdown(wait=True)
