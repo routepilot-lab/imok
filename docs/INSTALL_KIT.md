@@ -4,7 +4,7 @@
 
 ## 先确认版本和使用场景
 
-本套件对应 6.3.1-1 预发布版。高负载时复查可能超出 3 秒，实机验收尚未完成。详情见[本版更新](https://github.com/routepilot-lab/imok/releases/tag/v6.3.1-1)。需要正式版请前往[正式版下载页](https://github.com/routepilot-lab/imok/releases/latest)。
+本套件对应 6.3.1-1 正式版。高负载时复查可能超出 3 秒，密集 DNS 请求可能丢包，实机验收尚未完成。详情见[本版更新](https://github.com/routepilot-lab/imok/releases/tag/v6.3.1-1)。获取更新请前往[正式版下载页](https://github.com/routepilot-lab/imok/releases/latest)。
 
 已有运行环境时，备份后只安装 IPK。全新设备用 first-install。已经卸载且仍保留配置时才使用 reinstall-cn-keep-settings。三个入口按需选一个。
 

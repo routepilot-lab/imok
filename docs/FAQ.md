@@ -2,7 +2,7 @@
 
 ## 我应该装哪个版本？
 
-日常使用先看[正式版](https://github.com/routepilot-lab/imok/releases/latest)。[6.3.1-1](releases/v6.3.1-1.md) 是 V3 预发布版，建议在备用设备验证。以下操作路径使用 V3 的名称。
+日常使用先看[正式版](https://github.com/routepilot-lab/imok/releases/latest)。[6.3.1-1](releases/v6.3.1-1.md) 采用 V3 界面。先了解[高负载与实机验证限制](KNOWN_LIMITS.md)。以下操作路径使用 V3 的名称。
 
 ## 中国 IP 名单在哪里更新？
 

@@ -4,12 +4,15 @@
 
 **在 OpenWrt 路由器上，给家里的设备分别设置上网规则，给外出的手机单独选出口。** imOK 把 Cloudflare WARP、分流规则、独立客户端和网络诊断放在 LuCI 里。你可以让电视保持直连，让电脑按国内 IP 分流，手机离开家后仍用自己的连接。
 
-[**下载正式版**](https://github.com/routepilot-lab/imok/releases/latest) · [**查看 6.3.1 预发布**](docs/releases/v6.3.1-1.md) · [安装与升级](packages/luci-app-routepilot/INSTALL.zh-CN.md) · [手机接入](docs/CLIENT_ACCESS.md) · [常见问题](docs/FAQ.md) · [更新记录](CHANGELOG.md)
+[**下载 v6.3.1-1 正式版**](https://github.com/routepilot-lab/imok/releases/tag/v6.3.1-1) · [本版更新](docs/releases/v6.3.1-1.md) · [安装与升级](packages/luci-app-routepilot/INSTALL.zh-CN.md) · [手机接入](docs/CLIENT_ACCESS.md) · [常见问题](docs/FAQ.md) · [更新记录](CHANGELOG.md)
 
-| 选择版本 | 适合谁 |
-| --- | --- |
-| [**v0.2.38-37 正式版**](https://github.com/routepilot-lab/imok/releases/tag/v0.2.38-37) | 希望使用正式发布版本的用户。界面与下方 V3 截图有差异。 |
-| [**v6.3.1-1 预发布版**](https://github.com/routepilot-lab/imok/releases?q=6.3.1-1) | 想在备用设备上体验 V3、智能入口与网络恢复的用户。高负载下仍有复查超时，暂不建议在唯一的主路由上试用。 |
+| 你的情况 | 下载 | 安装前请注意 |
+| --- | --- | --- |
+| 已有兼容的 imOK 运行环境 | [IPK 插件 · 583 KiB](https://github.com/routepilot-lab/imok/releases/download/v6.3.1-1/luci-app-routepilot_6.3.1-1_all.ipk) | 保留旧包并备份，直接升级，无需先卸载 |
+| 首次安装或保留设置重装 | [完整安装套件](https://github.com/routepilot-lab/imok/releases/download/v6.3.1-1/imOK-6.3.1-1-install-kit.zip) | 解压后先读「开始阅读.md」，运行环境在线下载 |
+| 想自己构建或核对文件 | [公开源码](https://github.com/routepilot-lab/imok/releases/download/v6.3.1-1/imOK-6.3.1-1-public-source.zip) · [SHA-256](https://github.com/routepilot-lab/imok/releases/download/v6.3.1-1/SHA256SUMS) | 安装包名沿用 luci-app-routepilot |
+
+> 升级可能短暂断网。6.3.1 在高负载下仍有复查超时，Linux 默认接收缓冲下的密集 DNS 突发测试出现过丢包。请先阅读[已知限制](docs/KNOWN_LIMITS.md)，保留可回退的旧包和独立管理入口。
 
 **使用前请准备**兼容的 OpenWrt 环境、自己的 Cloudflare Zero Trust 团队和所需的云端出口。项目不提供节点或带宽。安装说明以 GL-MT6000、ARM64、OpenWrt 24.10 为例，请先核对[运行环境](docs/WARP_RUNTIME.md)。
 
@@ -106,7 +109,7 @@ MASQUE 支持直接导入、扫码或私密订阅。WireGuard 支持扫码、下
 
 ## 开发与反馈
 
-我用 Codex 和 Claude 一起开发 imOK。项目采用原生 LuCI JavaScript、Python 和 UCI。当前正式版为 **v0.2.38-37**，本地开发候选为 **6.3.1-1**，以预发布渠道提供。
+我用 Codex 和 Claude 一起开发 imOK。项目采用原生 LuCI JavaScript、Python 和 UCI。当前正式版为 **v6.3.1-1**。[历史版本](https://github.com/routepilot-lab/imok/releases)可用于核对旧版功能和升级记录。
 
 ```sh
 python3 packages/luci-app-routepilot/tools/asset_versions.py --check
@@ -120,4 +123,4 @@ python3 packages/luci-app-routepilot/tools/check_all.py --luci-core /path/to/tar
 
 ## English overview
 
-imOK is a LuCI app for OpenWrt that manages Cloudflare WARP, LAN and per-device routing, independent MASQUE and WireGuard clients, DNS diagnostics and endpoint recovery. Bring your own Cloudflare Zero Trust team and egress routes. **v0.2.38-37 is the current stable plugin release.** The V3 screenshots use synthetic data from the 6.3.1 preview. Test that build on a spare device. Hardware and long-running recovery checks are still pending.
+imOK is a LuCI app for OpenWrt that manages Cloudflare WARP, LAN and per-device routing, independent MASQUE and WireGuard clients, DNS diagnostics and endpoint recovery. Bring your own Cloudflare Zero Trust team and egress routes. **v6.3.1-1 is the current stable plugin release.** Screenshots use synthetic data. Review the [known limits](docs/KNOWN_LIMITS.md) for high-load recovery delays, Linux UDP burst loss and pending hardware tests.

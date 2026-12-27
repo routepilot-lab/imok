@@ -22,13 +22,18 @@ def query(ident):
     return struct.pack("!H", ident) + dns_diagnostics.make_query(f"probe-{ident}.example.com")[2:]
 
 
-def serve(port, folder, latency):
+def serve(port, folder, latency, reserve=False):
     real_socket = socket.socket
     real_runtime = dns_runtime.DNSRuntime
 
     class LoopbackSocket(real_socket):
         def bind(self, address):
             if address == ("0.0.0.0", 12100):
+                # Only for the application-queue stress cases. A Linux host
+                # may discard datagrams before recvfrom() can see them. The
+                # default socket is exercised separately with kernel counters.
+                if reserve and self.type == socket.SOCK_DGRAM:
+                    self.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 256 * 1024)
                 address = ("127.0.0.1", port)
             return super().bind(address)
 
@@ -144,7 +149,7 @@ class CacheIsolationTests(unittest.TestCase):
 
 
 @contextmanager
-def listener(latency, *, include_state=False):
+def listener(latency, *, include_state=False, reserve=False):
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
         # The child needs the same port for TCP and UDP. TCP availability
@@ -161,7 +166,10 @@ def listener(latency, *, include_state=False):
                     continue
                 break
         proc = subprocess.Popen(
-            [sys.executable, "-B", __file__, "--serve", str(port), tmp, str(latency)],
+            [
+                sys.executable, "-B", __file__, "--serve", str(port), tmp, str(latency),
+                "buffered" if reserve else "default",
+            ],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
@@ -225,15 +233,38 @@ class DNSQueueTests(unittest.TestCase):
         with listener(0.35) as address:
             self.assertEqual(burst(address, 96), dict.fromkeys(range(96), 0))
 
-    def test_full_udp_queue_returns_servfail_instead_of_silence(self):
+    def test_default_udp_listener_accounts_for_every_burst_datagram(self):
+        # No extra capacity here. Compare the actual listener's kernel drop
+        # counter with missing replies. Never excuse a lost userspace reply.
+        def dropped(port):
+            if not sys.platform.startswith("linux"):
+                return 0
+            endpoint = f"0100007F:{port:04X}"
+            rows = [line.split() for line in Path("/proc/net/udp").read_text().splitlines()[1:]]
+            counts = [int(row[-1]) for row in rows if row[1] == endpoint]
+            self.assertEqual(len(counts), 1, "expected one loopback DNS listener")
+            return counts[0]
+
+        total = native.UDP_MAX_PENDING + 52
         with listener(0.2) as address:
+            before = dropped(address[1])
+            results = burst(address, total)
+            losses = dropped(address[1]) - before
+            print(f"DNS default socket: sent={total} replies={len(results)} kernel_drops={losses}",
+                  file=sys.stderr)
+            self.assertGreaterEqual(len(results), 96)
+            self.assertTrue(set(results.values()) <= {0, 2})
+            self.assertEqual(len(results) + losses, total)
+
+    def test_full_udp_queue_returns_servfail_instead_of_silence(self):
+        with listener(0.2, reserve=True) as address:
             total = native.UDP_MAX_PENDING + 52
             results = burst(address, total)
             self.assertEqual(set(results), set(range(total)), "all valid requests get a response")
             self.assertEqual(set(results.values()), {0, 2})
 
     def test_stale_udp_queue_entries_fail_without_reaching_upstream(self):
-        with listener(0.75) as address:
+        with listener(0.75, reserve=True) as address:
             # The entire burst fits the admission limit. The last wave waits
             # past the queue deadline and must fail instead of starting work.
             results = burst(address, native.UDP_MAX_PENDING, timeout=5)
@@ -243,7 +274,7 @@ class DNSQueueTests(unittest.TestCase):
     def test_repeated_udp_questions_share_upstream_work_and_keep_client_ids(self):
         # Independently enqueuing every copy would exhaust the UDP queue.
         packets = {ident: struct.pack("!H", ident) + query(ident % 12)[2:] for ident in range(288)}
-        with listener(0.3) as address:
+        with listener(0.3, reserve=True) as address:
             self.assertEqual(exchange_burst(address, packets), dict.fromkeys(packets, 0))
 
     def test_identical_edns_options_do_not_share_an_inflight_request(self):
@@ -267,7 +298,7 @@ class DNSQueueTests(unittest.TestCase):
         ident = len(packets)
         aaaa = query(ident)[:-4] + struct.pack("!HH", 28, 1)
         packets[ident] = aaaa
-        with listener(1.0) as address:
+        with listener(1.0, reserve=True) as address:
             replies = exchange_burst(address, packets, timeout=0.7)
         self.assertEqual(
             replies.get(ident), 0, "local AAAA handling must not wait for a UDP worker"
@@ -336,7 +367,7 @@ class DNSQueueTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 5 and sys.argv[1] == "--serve":
-        serve(int(sys.argv[2]), Path(sys.argv[3]), float(sys.argv[4]))
+    if len(sys.argv) in (5, 6) and sys.argv[1] == "--serve":
+        serve(int(sys.argv[2]), Path(sys.argv[3]), float(sys.argv[4]), sys.argv[-1] == "buffered")
     else:
         unittest.main()

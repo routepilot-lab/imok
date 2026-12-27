@@ -407,8 +407,8 @@
   },
   "version": "6.3.1-1",
   "release": {
-    "name": "imOK 6.3.1 · 网络恢复优化版（v6.3.1-1）",
-    "prerelease": true
+    "name": "imOK 6.3.1 · 网络恢复与 V3 分流管理（v6.3.1-1）",
+    "prerelease": false
   },
   "hardware_tested": false,
   "local_qualification": {
@@ -533,5 +533,11 @@
       "failed automatic trial rollback"
     ],
     "virtual_retry_steps": 86400
+  },
+  "release_context": {
+    "channel": "stable",
+    "qualification": "Original local qualification remains incomplete. Release designation does not certify R06, C02 or hardware checks.",
+    "initial_linux_run": 52094805011,
+    "udp_burst": "Four Linux loopback cases lost replies with OS defaults. Test both default kernel drops and application queue behavior with receive headroom. No IPK changes."
   }
 }

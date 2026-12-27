@@ -57,7 +57,11 @@ def check(project=PROJECT, package=PACKAGE, build_version=VERSION):
         rf"(?:imOK-|luci-app-routepilot_)({VERSION_PATTERN})(?:-install-kit|-public-source|_all)",
     ]
     candidate = re.findall(rf"本地开发候选为\s*\*{{0,2}}({VERSION_PATTERN})", readme)
-    if candidate != [build_version]:
+    if stable == build_version:
+        declared = re.findall(rf"当前正式版为\s*\*{{0,2}}v({VERSION_PATTERN})", readme)
+        if declared != [build_version] or candidate:
+            raise ValueError("stable release: declare the exact current version, without a candidate")
+    elif candidate != [build_version]:
         raise ValueError(
             f"build version: README.md local candidate {candidate} must match {build_version}"
         )
